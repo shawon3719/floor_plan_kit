@@ -85,12 +85,23 @@ enum PlanCorner { topLeft, topRight, bottomLeft, bottomRight }
 /// [document]; listen to the controller and save [document] whenever it
 /// changes.
 class PlanController extends ChangeNotifier {
-  PlanController({PlanDocument? document, this.catalog = PlanCatalog.standard, String? floorId})
-    : _document = document == null || document.floors.isEmpty ? PlanDocument.blank() : document {
+  PlanController({PlanDocument? document, PlanCatalog catalog = PlanCatalog.standard, String? floorId})
+    : _catalog = catalog,
+      _document = document == null || document.floors.isEmpty ? PlanDocument.blank() : document {
     _floorId = floorId != null && _document.floor(floorId) != null ? floorId : _document.floors.first.id;
   }
 
-  final PlanCatalog catalog;
+  PlanCatalog _catalog;
+
+  /// The names and colours on offer. Set it to change them while the editor
+  /// is open, for example after someone adds their own mark type. It is not
+  /// part of the plan, so it is not undone or saved with it.
+  PlanCatalog get catalog => _catalog;
+  set catalog(PlanCatalog value) {
+    if (identical(value, _catalog)) return;
+    _catalog = value;
+    notifyListeners();
+  }
 
   PlanDocument _document;
   late String _floorId;

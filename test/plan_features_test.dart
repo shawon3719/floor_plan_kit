@@ -355,4 +355,87 @@ void main() {
     expect(full!.width, 600);
     expect(full.height, greaterThan(plain!.height));
   });
+
+  group('your own legend', () {
+    test('a line can be renamed, recoloured, added and dropped', () {
+      final catalog = PlanCatalog.standard
+          .withFinding('moisture', const LegendEntry('Damp', Color(0xFF0EA5E9)))
+          .withFinding('asbestos', const LegendEntry('Asbestos', Color(0xFF7C3AED)))
+          .withSample('radon', const LegendEntry('Radon canister', Color(0xFF0F766E), code: 'R'))
+          .without(samples: ['swab']);
+      expect(catalog.findings['moisture']!.label, 'Damp');
+      expect(catalog.findings.keys.first, 'moisture'); // keeps its place
+      expect(catalog.findings.keys.last, 'asbestos');
+      expect(catalog.samples.containsKey('swab'), isFalse);
+      expect(PlanCatalog.standard.findings['moisture']!.label, 'Elevated Moisture');
+
+      final c = PlanController(catalog: catalog);
+      final room = c.addRoom(catalog.rooms.first);
+      final mark = c.addMark(MarkKind.sample, 'radon', Offset(room.centerX, room.centerY));
+      expect(mark.label, 'R1');
+      expect(PlanDocument.fromJson(c.document.toJson()).floors.first.marks.single.type, 'radon');
+    });
+
+    test('the legend goes to JSON and back', () {
+      final catalog = PlanCatalog.standard.withScope('seal', const LegendEntry('Seal and paint', Color(0xFF92400E)));
+      final json = catalog.legendToJson();
+      expect(json['scopes']['seal'], {'label': 'Seal and paint', 'color': '#92400E'});
+      final back = PlanCatalog.standard.withLegendJson(json);
+      expect(back.scopes, catalog.scopes);
+      expect(back.samples['air'], catalog.samples['air']);
+      // A part that is left out stays as it was.
+      expect(PlanCatalog.standard.withLegendJson({'findings': <String, dynamic>{}}).samples, catalog.samples);
+    });
+
+    test('a new type gets a key that is free', () {
+      expect(PlanCatalog.keyFor('Lead paint', ['moisture']), 'lead_paint');
+      expect(PlanCatalog.keyFor('Lead paint!', ['lead_paint']), 'lead_paint_2');
+      expect(PlanCatalog.keyFor('  ', const []), 'custom');
+    });
+  });
+
+  testWidgets('a custom mark type is added from the palette and can be renamed', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = _home();
+    PlanCatalog? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlanEditor(controller: c, onCatalogChanged: (catalog) => saved = catalog),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marks'));
+    await tester.pumpAndSettle();
+
+    final add = find.byKey(const ValueKey('plan-custom-finding'));
+    await tester.dragUntilVisible(add, find.byKey(const ValueKey('plan-palette-marks-0')), const Offset(-150, 0));
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('plan-legend-name')), 'Asbestos');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(saved!.findings['asbestos']!.label, 'Asbestos');
+    expect(c.catalog.findings.containsKey('asbestos'), isTrue);
+    expect(c.tool, isA<MarkTool>());
+    expect(find.widgetWithText(ChoiceChip, 'Asbestos'), findsOneWidget);
+
+    await tester.longPress(find.widgetWithText(ChoiceChip, 'Asbestos'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('plan-legend-name')), 'ACM');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(saved!.findings['asbestos']!.label, 'ACM');
+  });
+
+  testWidgets('without the callback the palette is fixed', (tester) async {
+    await pumpEditor(tester, _home());
+    await tester.tap(find.text('Marks'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('plan-custom-finding')), findsNothing);
+  });
 }

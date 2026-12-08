@@ -1,3 +1,9 @@
+## 0.3.1
+
+- Your own marks, names and colours, made easy: `PlanCatalog.withFinding`, `withSample`, `withScope`, `without` and `copyWith` rename, recolour, add or drop a legend line.
+- `PlanEditor(onCatalogChanged:)` lets people add their own finding, sample and box types from the palette ("Custom"), and rename or recolour any of them by holding its chip.
+- `PlanCatalog.legendToJson` and `withLegendJson` keep a custom legend with your settings. `PlanController.catalog` can now be set while the editor is open.
+
 ## 0.3.0
 
 - Two layers in the editor: "Findings & samples" and "Removal". One plan, two views of it, so marks and removal boxes never crowd each other. The Removal palette tab is replaced by the layer switch; open on either with `PlanEditor(initialLayer:)`.

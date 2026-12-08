@@ -157,10 +157,58 @@ so a plan can point at your own records.
 
 ## Make it yours
 
-`PlanCatalog` holds the room presets, the legend (names and colours of marks
-and boxes) and the reasons a room can be inaccessible. `PlanLabels` holds every
-word the editor shows. `PlanStyle` holds the colours and what is drawn. Pass
-your own to any of them.
+Nothing about the wording or the colours is fixed.
+
+### Your own marks, names and colours
+
+The marks on offer ("Elevated Moisture", "Air Cassette" and the rest) are only
+the defaults in `PlanCatalog`. Rename one, recolour it, add your own or drop
+the ones you do not use:
+
+```dart
+final catalog = PlanCatalog.standard
+    // Rename and recolour a built-in line.
+    .withFinding('moisture', const LegendEntry('Damp', Color(0xFF0EA5E9)))
+    // Add your own finding.
+    .withFinding('asbestos', const LegendEntry('Asbestos', Color(0xFF7C3AED)))
+    // Add your own sample; the code is the letter on the mark (R1, R2, ...).
+    .withSample('radon', const LegendEntry('Radon canister', Color(0xFF0F766E), code: 'R'))
+    // Add your own box type.
+    .withScope('seal', const LegendEntry('Seal and paint', Color(0xFF92400E)))
+    // Drop what you do not use.
+    .without(samples: ['wall_cavity']);
+
+final controller = PlanController(catalog: catalog);
+```
+
+Pass the same catalogue to `PlanView` and `PlanExport` and the plan, the
+palette and the exported key all follow it. Or start from nothing:
+`PlanCatalog(findings: {...}, samples: {...}, scopes: {...})`.
+
+To let the people using your app add their own, give the editor
+`onCatalogChanged`. A "Custom" chip appears at the end of each palette row
+(name, colour, and a letter for samples), and holding any chip renames or
+recolours it:
+
+```dart
+PlanEditor(
+  controller: controller,
+  onCatalogChanged: (catalog) => settings.save(catalog.legendToJson()),
+);
+
+// Next time:
+final catalog = PlanCatalog.standard.withLegendJson(settings.load());
+```
+
+A mark stores the key of its type (`asbestos`), not its label or colour, so
+old plans follow a rename.
+
+### Everything else
+
+`PlanCatalog` also holds the room presets and the reasons a room can be
+inaccessible. `PlanLabels` holds every word the editor shows, for translating
+or rewording. `PlanStyle` holds the colours, the font, the unit and what is
+drawn. Pass your own to any of them.
 
 ## Gestures
 

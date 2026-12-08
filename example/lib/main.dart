@@ -54,6 +54,9 @@ class _PlanScreenState extends State<PlanScreen> {
       body: _editing
           ? PlanEditor(
               controller: _controller,
+              // Lets you add your own mark types from the palette. A real
+              // app would save `catalog.legendToJson()` here.
+              onCatalogChanged: (catalog) {},
               onMarkPlaced: (mark) => ScaffoldMessenger.of(
                 context,
               ).showSnackBar(SnackBar(content: Text('Placed ${mark.label.isEmpty ? mark.type : mark.label}'))),

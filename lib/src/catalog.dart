@@ -59,11 +59,52 @@ class LegendEntry {
   /// Short code printed on a sample mark (`A`, `S`, `L`, `WC`).
   final String code;
   const LegendEntry(this.label, this.color, {this.code = ''});
+
+  LegendEntry copyWith({String? label, Color? color, String? code}) =>
+      LegendEntry(label ?? this.label, color ?? this.color, code: code ?? this.code);
+
+  /// `{"label": "Asbestos", "color": "#7C3AED", "code": "AS"}`. A missing or
+  /// unreadable colour falls back to [fallback].
+  factory LegendEntry.fromJson(Map<String, dynamic> json, {Color fallback = const Color(0xFF64748B)}) {
+    final text = '${json['color'] ?? ''}'.replaceFirst('#', '');
+    final rgb = text.length == 6 ? int.tryParse(text, radix: 16) : null;
+    return LegendEntry(
+      '${json['label'] ?? ''}',
+      rgb == null ? fallback : Color(0xFF000000 | rgb),
+      code: '${json['code'] ?? ''}',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'color': '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+    if (code.isNotEmpty) 'code': code,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is LegendEntry && other.label == label && other.color == color && other.code == code;
+
+  @override
+  int get hashCode => Object.hash(label, color, code);
 }
 
 /// Names, sizes and colours used by the editor and the painter. Pass your own
 /// to change wording or colours; the defaults follow common mould and
 /// moisture assessment report conventions.
+///
+/// Nothing here is fixed. Rename or recolour a line, add your own, or start
+/// from an empty map:
+///
+/// ```dart
+/// final catalog = PlanCatalog.standard
+///     .withFinding('moisture', const LegendEntry('Damp', Color(0xFF0EA5E9)))
+///     .withFinding('asbestos', const LegendEntry('Asbestos', Color(0xFF7C3AED)))
+///     .withSample('radon', const LegendEntry('Radon canister', Color(0xFF0F766E), code: 'R'));
+/// ```
+///
+/// A mark keeps the key of its type (`asbestos`), so a plan stays readable
+/// when a label or colour changes later.
 class PlanCatalog {
   final List<RoomPreset> rooms;
   final Map<String, LegendEntry> findings;
@@ -84,6 +125,99 @@ class PlanCatalog {
   });
 
   static const standard = PlanCatalog();
+
+  PlanCatalog copyWith({
+    List<RoomPreset>? rooms,
+    Map<String, LegendEntry>? findings,
+    Map<String, LegendEntry>? samples,
+    Map<String, LegendEntry>? scopes,
+    Map<String, String>? accessReasons,
+    Map<OpeningType, String>? openings,
+    Map<FixtureType, String>? fixtures,
+  }) => PlanCatalog(
+    rooms: rooms ?? this.rooms,
+    findings: findings ?? this.findings,
+    samples: samples ?? this.samples,
+    scopes: scopes ?? this.scopes,
+    accessReasons: accessReasons ?? this.accessReasons,
+    openings: openings ?? this.openings,
+    fixtures: fixtures ?? this.fixtures,
+  );
+
+  /// Adds a finding type, or replaces the one already under [key].
+  PlanCatalog withFinding(String key, LegendEntry entry) => copyWith(findings: {...findings, key: entry});
+
+  /// Adds a sample type, or replaces the one already under [key]. Give the
+  /// entry a short [LegendEntry.code]: it is the letter on the mark.
+  PlanCatalog withSample(String key, LegendEntry entry) => copyWith(samples: {...samples, key: entry});
+
+  /// Adds a box type, or replaces the one already under [key].
+  PlanCatalog withScope(String key, LegendEntry entry) => copyWith(scopes: {...scopes, key: entry});
+
+  /// This catalogue without the named types.
+  PlanCatalog without({
+    Iterable<String> findings = const [],
+    Iterable<String> samples = const [],
+    Iterable<String> scopes = const [],
+  }) {
+    Map<String, LegendEntry> drop(Map<String, LegendEntry> from, Iterable<String> keys) {
+      final gone = keys.toSet();
+      return {
+        for (final e in from.entries)
+          if (!gone.contains(e.key)) e.key: e.value,
+      };
+    }
+
+    return copyWith(
+      findings: drop(this.findings, findings),
+      samples: drop(this.samples, samples),
+      scopes: drop(this.scopes, scopes),
+    );
+  }
+
+  /// The legend (findings, samples and boxes) as JSON, to keep with your
+  /// own settings. Read it back with [withLegendJson].
+  Map<String, dynamic> legendToJson() => {
+    'findings': {for (final e in findings.entries) e.key: e.value.toJson()},
+    'samples': {for (final e in samples.entries) e.key: e.value.toJson()},
+    'scopes': {for (final e in scopes.entries) e.key: e.value.toJson()},
+  };
+
+  /// This catalogue with the legend from [json]. A part that is missing
+  /// keeps what this catalogue has; a part that is there replaces it whole,
+  /// in the order it was written.
+  PlanCatalog withLegendJson(Map<String, dynamic> json) {
+    Map<String, LegendEntry>? read(Object? value, Map<String, LegendEntry> current) {
+      if (value is! Map) return null;
+      return {
+        for (final e in value.entries)
+          if (e.value is Map)
+            '${e.key}': LegendEntry.fromJson(
+              Map<String, dynamic>.from(e.value as Map),
+              fallback: current['${e.key}']?.color ?? const Color(0xFF64748B),
+            ),
+      };
+    }
+
+    return copyWith(
+      findings: read(json['findings'], findings),
+      samples: read(json['samples'], samples),
+      scopes: read(json['scopes'], scopes),
+    );
+  }
+
+  /// A key for a new type named [label] that is not in [taken]:
+  /// `Lead paint` becomes `lead_paint`, then `lead_paint_2`.
+  static String keyFor(String label, Iterable<String> taken) {
+    final used = taken.toSet();
+    var base = label.toLowerCase().replaceAll(RegExp('[^a-z0-9]+'), '_').replaceAll(RegExp(r'^_+|_+$'), '');
+    if (base.isEmpty) base = 'custom';
+    var key = base;
+    for (var n = 2; used.contains(key); n++) {
+      key = '${base}_$n';
+    }
+    return key;
+  }
 
   RoomPreset? roomPreset(String type) {
     for (final r in rooms) {

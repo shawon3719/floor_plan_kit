@@ -48,6 +48,13 @@ class PlanEditor extends StatefulWidget {
   /// The layer the editor opens on.
   final PlanLayer initialLayer;
 
+  /// Lets people add their own finding, sample and box types, and rename or
+  /// recolour the ones on offer (hold a chip in the palette). Called with
+  /// the changed catalogue, which is already on the [controller]; keep it
+  /// with your settings (`catalog.legendToJson()`) and pass it back next
+  /// time. Without it the palette is fixed to what the catalogue holds.
+  final ValueChanged<PlanCatalog>? onCatalogChanged;
+
   const PlanEditor({
     super.key,
     required this.controller,
@@ -60,6 +67,7 @@ class PlanEditor extends StatefulWidget {
     this.onPickPhoto,
     this.backdrops = const {},
     this.initialLayer = PlanLayer.marks,
+    this.onCatalogChanged,
   });
 
   @override
@@ -71,6 +79,8 @@ class PlanEditor extends StatefulWidget {
 enum PlanLayer { marks, scope }
 
 enum _Palette { rooms, walls, fixtures, marks, removal }
+
+enum _Legend { finding, sample, scope }
 
 class _Drag {
   final PlanSelection selection;
@@ -286,6 +296,63 @@ class _PlanEditorState extends State<PlanEditor> {
     }
     _c.endGesture();
   }
+
+  /// Adds a type to the legend ([key] null) or changes the one under [key].
+  Future<void> _editLegend(_Legend kind, [String? key]) async {
+    final catalog = _c.catalog;
+    final entries = switch (kind) {
+      _Legend.finding => catalog.findings,
+      _Legend.sample => catalog.samples,
+      _Legend.scope => catalog.scopes,
+    };
+    final entry = await showDialog<LegendEntry>(
+      context: context,
+      builder: (context) => _LegendDialog(
+        title: key == null ? _l.newType : _l.editType,
+        current: entries[key],
+        withCode: kind == _Legend.sample,
+        labels: _l,
+      ),
+    );
+    if (entry == null || entry.label.trim().isEmpty) return;
+    final id = key ?? PlanCatalog.keyFor(entry.label, entries.keys);
+    final next = switch (kind) {
+      _Legend.finding => catalog.withFinding(id, entry),
+      _Legend.sample => catalog.withSample(id, entry),
+      _Legend.scope => catalog.withScope(id, entry),
+    };
+    _c.catalog = next;
+    widget.onCatalogChanged?.call(next);
+    // A new type is most likely about to be used.
+    if (key == null) {
+      _c.tool = switch (kind) {
+        _Legend.finding => MarkTool(MarkKind.finding, id),
+        _Legend.sample => MarkTool(MarkKind.sample, id),
+        _Legend.scope => ScopeTool(id),
+      };
+    }
+  }
+
+  /// A palette chip for a legend line: hold it to rename or recolour.
+  Widget _legendChip(_Legend kind, String key, LegendEntry entry, PlanTool tool, bool active) {
+    final chip = _toolChip(entry.label, tool, active, avatar: _Swatch(entry.color, square: kind != _Legend.sample));
+    if (widget.onCatalogChanged == null) return chip;
+    return GestureDetector(onLongPress: () => _editLegend(kind, key), child: chip);
+  }
+
+  /// The chip that adds a type, when the host lets the legend change.
+  List<Widget> _customChip(_Legend kind) => [
+    if (widget.onCatalogChanged != null)
+      Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: ActionChip(
+          key: ValueKey('plan-custom-${kind.name}'),
+          avatar: const Icon(Icons.add, size: 18),
+          label: Text(_l.custom),
+          onPressed: () => _editLegend(kind),
+        ),
+      ),
+  ];
 
   /// Held on the plan: offer the marks, and drop the chosen one right there.
   Future<void> _onHold(Offset screen) async {
@@ -1298,21 +1365,25 @@ class _PlanEditorState extends State<PlanEditor> {
         return [
           [
             for (final entry in catalog.findings.entries)
-              _toolChip(
-                entry.value.label,
+              _legendChip(
+                _Legend.finding,
+                entry.key,
+                entry.value,
                 MarkTool(MarkKind.finding, entry.key),
                 tool is MarkTool && tool.kind == MarkKind.finding && tool.type == entry.key,
-                avatar: _Swatch(entry.value.color, square: true),
               ),
+            ..._customChip(_Legend.finding),
           ],
           [
             for (final entry in catalog.samples.entries)
-              _toolChip(
-                entry.value.label,
+              _legendChip(
+                _Legend.sample,
+                entry.key,
+                entry.value,
                 MarkTool(MarkKind.sample, entry.key),
                 tool is MarkTool && tool.kind == MarkKind.sample && tool.type == entry.key,
-                avatar: _Swatch(entry.value.color),
               ),
+            ..._customChip(_Legend.sample),
           ],
         ];
       case _Palette.removal:
@@ -1329,12 +1400,14 @@ class _PlanEditorState extends State<PlanEditor> {
               ),
             ),
             for (final entry in catalog.scopes.entries)
-              _toolChip(
-                entry.value.label,
+              _legendChip(
+                _Legend.scope,
+                entry.key,
+                entry.value,
                 ScopeTool(entry.key),
                 tool is ScopeTool && tool.type == entry.key,
-                avatar: _Swatch(entry.value.color, square: true),
               ),
+            ..._customChip(_Legend.scope),
           ],
         ];
     }
@@ -1384,6 +1457,119 @@ class _Swatch extends StatelessWidget {
       borderRadius: square ? BorderRadius.circular(3) : null,
     ),
   );
+}
+
+/// Name, colour and (for a sample) the letter of one legend line.
+class _LegendDialog extends StatefulWidget {
+  final String title;
+  final LegendEntry? current;
+  final bool withCode;
+  final PlanLabels labels;
+  const _LegendDialog({required this.title, required this.current, required this.withCode, required this.labels});
+
+  static const colours = [
+    Color(0xFFDC2626),
+    Color(0xFFF28C28),
+    Color(0xFFEAB308),
+    Color(0xFF2E9E44),
+    Color(0xFF0F766E),
+    Color(0xFF00B4D8),
+    Color(0xFF2563EB),
+    Color(0xFF7C3AED),
+    Color(0xFFD6249F),
+    Color(0xFF92400E),
+    Color(0xFF6B7280),
+    Color(0xFF0F172A),
+  ];
+
+  @override
+  State<_LegendDialog> createState() => _LegendDialogState();
+}
+
+class _LegendDialogState extends State<_LegendDialog> {
+  late final _name = TextEditingController(text: widget.current?.label ?? '');
+  late final _code = TextEditingController(text: widget.current?.code ?? '');
+  late Color _color = widget.current?.color ?? _LegendDialog.colours[7];
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    var code = _code.text.trim().toUpperCase();
+    if (widget.withCode && code.isEmpty) code = name.substring(0, 1).toUpperCase();
+    Navigator.of(context).pop(LegendEntry(name, _color, code: widget.withCode ? code : ''));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.labels;
+    final colours = [if (!_LegendDialog.colours.contains(_color)) _color, ..._LegendDialog.colours];
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const ValueKey('plan-legend-name'),
+              controller: _name,
+              autofocus: true,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(labelText: l.name),
+              onSubmitted: (_) => _save(),
+            ),
+            if (widget.withCode)
+              TextField(
+                key: const ValueKey('plan-legend-code'),
+                controller: _code,
+                maxLength: 3,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(labelText: l.letter, counterText: ''),
+              ),
+            const SizedBox(height: 16),
+            Text(l.colour, style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final colour in colours)
+                  InkWell(
+                    key: ValueKey('plan-legend-colour-${colour.toARGB32().toRadixString(16)}'),
+                    customBorder: const CircleBorder(),
+                    onTap: () => setState(() => _color = colour),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: colour,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: colour == _color ? Theme.of(context).colorScheme.onSurface : Colors.transparent,
+                          width: 3,
+                        ),
+                      ),
+                      child: colour == _color ? const Icon(Icons.check, size: 18, color: Colors.white) : null,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l.cancel)),
+        FilledButton(onPressed: _save, child: Text(l.save)),
+      ],
+    );
+  }
 }
 
 class _AccessSheet extends StatefulWidget {

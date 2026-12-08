@@ -78,6 +78,11 @@ class PlanLabels {
   final String layerMarks;
   final String layerScope;
   final String Function(String side) wallOf;
+  final String custom;
+  final String newType;
+  final String editType;
+  final String letter;
+  final String colour;
   final String fadePicture;
   final String removePicture;
   final String Function(int count) roomsToConfirm;
@@ -162,6 +167,11 @@ class PlanLabels {
     this.layerMarks = 'Findings & samples',
     this.layerScope = 'Removal',
     this.wallOf = _wallOf,
+    this.custom = 'Custom',
+    this.newType = 'Add your own',
+    this.editType = 'Name and colour',
+    this.letter = 'Letter on the mark',
+    this.colour = 'Colour',
     this.fadePicture = 'Fade the picture',
     this.removePicture = 'Remove the picture',
     this.roomsToConfirm = _roomsToConfirm,
