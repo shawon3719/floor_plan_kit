@@ -1,0 +1,44 @@
+name: floor_plan_kit
+description: >-
+  Phone-first floor plan editor and viewer for Flutter. Draw rooms by tap or
+  finger, add doors, fixtures and inspection marks, trace a scan, export PNG.
+  Plain JSON model.
+version: 0.2.0
+homepage: https://github.com/shawon3719/floor_plan_kit
+repository: https://github.com/shawon3719/floor_plan_kit
+issue_tracker: https://github.com/shawon3719/floor_plan_kit/issues
+topics:
+  - floor-plan
+  - editor
+  - drawing
+  - canvas
+  - inspection
+
+screenshots:
+  - description: A floor plan in the editor, with rooms, doors, windows, fixtures and marks.
+    path: screenshots/1-editor.webp
+  - description: Resizing a room by its corner handles, with the size shown as it changes.
+    path: screenshots/2-resize.webp
+  - description: Drawing a room's outline with a finger; it is squared up into a room.
+    path: screenshots/3-draw.webp
+  - description: Finding marks and numbered samples placed on the plan.
+    path: screenshots/4-marks.webp
+  - description: Removal and containment boxes, with a suggested box waiting to be confirmed.
+    path: screenshots/5-removal.webp
+  - description: An existing plan laid under the floor and marked up.
+    path: screenshots/6-trace.webp
+  - description: A floor exported as a picture with a title and a key to the marks used.
+    path: screenshots/7-export.webp
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
