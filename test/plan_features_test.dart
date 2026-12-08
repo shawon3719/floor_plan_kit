@@ -184,4 +184,175 @@ void main() {
     expect(c.document.floors, hasLength(2));
     expect(c.floor.rooms, hasLength(3));
   });
+
+  group('north', () {
+    test('is kept between 0 and 359 and can be cleared', () {
+      final c = _home()..setNorth(450);
+      expect(c.document.north, 90);
+      c.setNorth(-45);
+      expect(c.document.north, 315);
+      c.setNorth(null);
+      expect(c.document.north, isNull);
+      expect(PlanDocument.fromJson((_home()..setNorth(20)).document.toJson()).north, 20);
+    });
+  });
+
+  group('rotate the plan', () {
+    test('everything turns a quarter clockwise together, and north with it', () {
+      final c = _home()..setNorth(0);
+      // Rooms span x 0..20 and y 0..6, so the plan turns about (10, 3).
+      c.rotatePlan();
+      final bath = c.floor.room('bath')!, hall = c.floor.room('hall')!;
+      expect([bath.x, bath.y, bath.w, bath.h], [7, -7, 6, 8]);
+      expect([hall.x, hall.y, hall.w, hall.h], [9, 1, 4, 12]);
+      // The door was on the east wall, 1 ft from its top: now on the south
+      // wall, the same distance from the end that was the top.
+      final door = c.floor.openings.single;
+      expect(door.side, PlanSide.s);
+      expect(door.offset, 6 - 1 - 2.5);
+      final mark = c.floor.marks.single;
+      expect([mark.x, mark.y], [12, -6]);
+      expect(PlanGeometry.roomAt(c.floor, Offset(mark.x, mark.y))!.id, 'bath');
+      final tub = c.floor.fixtures.single;
+      expect([tub.x, tub.y, tub.rot], [8.5, -4, 90]);
+      final box = c.floor.scopes.single;
+      expect([box.x, box.y, box.w, box.h], [11, -7, 2, 2]);
+      expect(c.document.front!.side, PlanSide.n);
+      expect(c.document.north, 270);
+
+      c.undo();
+      expect(c.floor.room('bath')!.w, 8);
+      expect(c.document.north, 0);
+    });
+
+    test('four turns bring the plan back', () {
+      final c = _home()..setNorth(30);
+      final before = c.document;
+      for (var i = 0; i < 4; i++) {
+        c.rotatePlan();
+      }
+      expect(c.document, before);
+    });
+
+    test('is not offered over a picture, which cannot be turned', () {
+      final c = _home()..setBackdrop(const PlanBackdrop(reportId: 7, x: 0, y: 0, w: 20, h: 10));
+      expect(c.canRotatePlan, isFalse);
+      final before = c.document;
+      c.rotatePlan();
+      expect(c.document, before);
+    });
+  });
+
+  Future<void> pumpEditor(WidgetTester tester, PlanController c) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlanEditor(controller: c)),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('holding the plan offers the marks and drops the chosen one there', (tester) async {
+    final c = _home();
+    PlanMark? placed;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlanEditor(controller: c, onMarkPlaced: (m) => placed = m),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final canvas = tester.getRect(find.byKey(const ValueKey('plan-canvas')));
+    // The hall is the right-hand room of the plan.
+    await tester.longPressAt(canvas.center + const Offset(90, -6));
+    await tester.pumpAndSettle();
+    expect(find.text('Add a mark'), findsOneWidget);
+    expect(find.textContaining('Hall'), findsWidgets);
+
+    await tester.tap(find.widgetWithText(ActionChip, c.catalog.samples.values.first.label));
+    await tester.pumpAndSettle();
+    expect(placed, isNotNull);
+    expect(placed!.kind, MarkKind.sample);
+    expect(placed!.room, 'hall');
+    expect(c.floor.marks, hasLength(2));
+  });
+
+  testWidgets('the two layers show marks or removal boxes, never both', (tester) async {
+    final c = _home();
+    await pumpEditor(tester, c);
+    PlanPainter painter() =>
+        tester
+                .widget<CustomPaint>(
+                  find.descendant(of: find.byKey(const ValueKey('plan-canvas')), matching: find.byType(CustomPaint)),
+                )
+                .painter!
+            as PlanPainter;
+
+    expect(painter().style.showMarks, isTrue);
+    expect(painter().style.showScopes, isFalse);
+    expect(find.text('Marks'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('plan-layer-scope')));
+    await tester.pumpAndSettle();
+    expect(painter().style.showMarks, isFalse);
+    expect(painter().style.showScopes, isTrue);
+    expect(find.text('Marks'), findsNothing);
+    expect(find.widgetWithText(ActionChip, 'Suggest boxes'), findsOneWidget);
+  });
+
+  testWidgets('north is set from the menu and shown as a compass', (tester) async {
+    final c = _home();
+    await pumpEditor(tester, c);
+    expect(find.byKey(const ValueKey('plan-compass')), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set north'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'E'));
+    await tester.pumpAndSettle();
+    expect(c.document.north, 90);
+    await tester.tapAt(const Offset(195, 60));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('plan-compass')), findsOneWidget);
+  });
+
+  testWidgets('the walk order can be dragged into another order', (tester) async {
+    final c = _home();
+    await pumpEditor(tester, c);
+    expect(c.floor.walkOrder.map((r) => r.id), ['bath', 'hall']);
+
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Walk order'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('plan-walk-order')), findsOneWidget);
+
+    final handles = find.byIcon(Icons.drag_handle);
+    final drag = await tester.startGesture(tester.getCenter(handles.first));
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.moveBy(const Offset(0, 30));
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(c.floor.walkOrder.map((r) => r.id), ['hall', 'bath']);
+  });
+
+  test('the export carries a compass, a scale bar and a footer line', () async {
+    final c = _home()..setNorth(20);
+    final plain = await PlanExport.toImage(c.document, 'f1', width: 600, compass: false, scaleBar: false);
+    final full = await PlanExport.toImage(c.document, 'f1', width: 600, footer: '22 Sample Ave · Ground floor');
+    expect(full!.width, 600);
+    expect(full.height, greaterThan(plain!.height));
+  });
 }

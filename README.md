@@ -48,8 +48,13 @@ an editor first, not a viewer or a desktop CAD canvas shrunk to fit.
 ## What is in it
 
 - **`PlanEditor`**: the editor. Floor tabs, a palette (rooms, walls, fixtures,
-  marks, removal boxes), drag to move, corner handles to resize with live
-  dimensions, exact size entry, pinch to zoom, undo and redo.
+  marks), drag to move, corner handles to resize with live dimensions, exact
+  size entry, pinch to zoom, undo and redo.
+- **Two layers**: findings and samples on one, removal boxes on the other, so
+  neither hides the other. One plan underneath.
+- **North and walk order**: set where north is and a compass follows the plan
+  into every view and export. Rooms are numbered from the front door, and the
+  order can be dragged into the one actually walked.
 - **Freehand**: draw a room's outline with a finger and it is squared up into
   a rectangle or an L, selected and ready to correct by its handles.
 - **A picture underneath**: lay a scan or an exported plan under a floor, set
@@ -63,8 +68,9 @@ an editor first, not a viewer or a desktop CAD canvas shrunk to fit.
   build a plan in code or to drive your own UI.
 - **`PlanDocument`**: the immutable model. `toJson` and `fromJson` round-trip
   it; unknown keys from a newer version are tolerated.
-- **`PlanExport`**: one floor as an image or PNG bytes, with a title and a key
-  to the marks used, for saving or sharing.
+- **`PlanExport`**: one floor as an image or PNG bytes, with a title, a north
+  arrow, a scale bar, a footer line and a key to the marks used, for saving
+  or sharing.
 - **`PlanScopeRules`**: draft removal boxes from fixed rules (growth or
   moisture suggests removal with containment, a stain or thermal anomaly
   suggests further investigation). They stay drafts until a person confirms.
@@ -167,6 +173,9 @@ your own to any of them.
 - "Set the scale": tap both ends of a wall, then type its real length.
 - With a room selected: type its exact size, round its corners, rotate it,
   duplicate it, or mark it as not accessible.
+- Hold a finger on the plan to add a mark at that spot.
+- In the menu: set north, change the walk order, or turn the whole plan a
+  quarter.
 
 ## Author
 

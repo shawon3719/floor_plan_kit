@@ -65,6 +65,19 @@ class PlanLabels {
   final String duplicate;
   final String copyFloor;
   final String Function(String floor) copyOf;
+  final String rotatePlan;
+  final String setNorth;
+  final String northHint;
+  final String northNotSet;
+  final String degrees;
+  final String walkOrder;
+  final String walkOrderHint;
+  final String renumber;
+  final String addMark;
+  final String outside;
+  final String layerMarks;
+  final String layerScope;
+  final String Function(String side) wallOf;
   final String fadePicture;
   final String removePicture;
   final String Function(int count) roomsToConfirm;
@@ -136,11 +149,32 @@ class PlanLabels {
     this.duplicate = 'Duplicate',
     this.copyFloor = 'Copy this floor to a new floor',
     this.copyOf = _copyOf,
+    this.rotatePlan = 'Rotate the plan',
+    this.setNorth = 'Set north',
+    this.northHint = 'Which way does the top of the plan face?',
+    this.northNotSet = 'Not set',
+    this.degrees = 'Degrees from north',
+    this.walkOrder = 'Walk order',
+    this.walkOrderHint = 'Drag a room to change the order the rooms are walked in.',
+    this.renumber = 'Number from the front door',
+    this.addMark = 'Add a mark',
+    this.outside = 'Outside',
+    this.layerMarks = 'Findings & samples',
+    this.layerScope = 'Removal',
+    this.wallOf = _wallOf,
     this.fadePicture = 'Fade the picture',
     this.removePicture = 'Remove the picture',
     this.roomsToConfirm = _roomsToConfirm,
     this.boxesToConfirm = _boxesToConfirm,
   });
+
+  /// [side] is `n`, `e`, `s` or `w`: the wall a mark sits nearest to.
+  static String _wallOf(String side) => switch (side) {
+    'n' => 'top wall',
+    'e' => 'right wall',
+    's' => 'bottom wall',
+    _ => 'left wall',
+  };
 
   static String _copyOf(String floor) => '$floor (copy)';
 

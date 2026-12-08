@@ -45,6 +45,9 @@ class PlanEditor extends StatefulWidget {
   /// plan should store for it, or null when nothing was taken.
   final Future<String?> Function()? onPickPhoto;
 
+  /// The layer the editor opens on.
+  final PlanLayer initialLayer;
+
   const PlanEditor({
     super.key,
     required this.controller,
@@ -56,11 +59,16 @@ class PlanEditor extends StatefulWidget {
     this.onMarkDetails,
     this.onPickPhoto,
     this.backdrops = const {},
+    this.initialLayer = PlanLayer.marks,
   });
 
   @override
   State<PlanEditor> createState() => _PlanEditorState();
 }
+
+/// What the editor is showing on top of the rooms. One plan, two layers:
+/// findings and samples on one, removal boxes on the other.
+enum PlanLayer { marks, scope }
 
 enum _Palette { rooms, walls, fixtures, marks, removal }
 
@@ -83,6 +91,20 @@ class _PlanEditorState extends State<PlanEditor> {
   /// The outline being drawn with the draw tool, in screen points.
   List<Offset>? _stroke;
   _Palette _palette = _Palette.rooms;
+  late PlanLayer _layer = widget.initialLayer;
+
+  bool get _onScope => _layer == PlanLayer.scope;
+
+  PlanHit _hit(PlanViewport viewport, Offset screen) =>
+      hitTestPlan(_c.floor, viewport, screen, selection: _c.selection, marks: !_onScope, scopes: _onScope);
+
+  void _setLayer(PlanLayer layer) {
+    if (layer == _layer) return;
+    final hidden = layer == PlanLayer.scope ? PlanElement.mark : PlanElement.scope;
+    if (_c.selection?.element == hidden) _c.select(null);
+    if (_c.tool is MarkTool || _c.tool is ScopeTool) _c.tool = const SelectTool();
+    setState(() => _layer = layer);
+  }
 
   PlanController get _c => widget.controller;
   PlanLabels get _l => widget.labels;
@@ -141,7 +163,7 @@ class _PlanEditorState extends State<PlanEditor> {
     final tool = _c.tool;
     switch (tool) {
       case SelectTool():
-        _c.select(hitTestPlan(_c.floor, viewport, screen, selection: _c.selection).selection);
+        _c.select(_hit(viewport, screen).selection);
       case OpeningTool(:final type):
         final opening = _c.addOpening(type, at, tolerance: reach);
         if (opening == null) return _say(_l.notNearWall);
@@ -194,7 +216,7 @@ class _PlanEditorState extends State<PlanEditor> {
     }
     final selection = _c.selection;
     if (details.pointerCount != 1 || _c.tool is! SelectTool || selection == null) return;
-    final hit = hitTestPlan(_c.floor, viewport, details.localFocalPoint, selection: selection);
+    final hit = _hit(viewport, details.localFocalPoint);
     if (hit.handle != null) {
       _drag = _Drag(selection, hit.handle);
     } else if (hit.selection == selection) {
@@ -263,6 +285,214 @@ class _PlanEditorState extends State<PlanEditor> {
       if (drag.selection.element == PlanElement.scope) _c.settleScope(drag.selection.id);
     }
     _c.endGesture();
+  }
+
+  /// Held on the plan: offer the marks, and drop the chosen one right there.
+  Future<void> _onHold(Offset screen) async {
+    final viewport = _viewport;
+    if (viewport == null || _onScope || _c.tool is! SelectTool || _c.floor.rooms.isEmpty) return;
+    if (_hit(viewport, screen).selection?.element == PlanElement.mark) return;
+    final at = viewport.toPlan(screen);
+    final room = PlanGeometry.roomAt(_c.floor, at);
+    final wall = room == null ? null : PlanGeometry.nearestWall(_c.floor.copyWith(rooms: [room]), at, tolerance: 400);
+    final where = room == null ? _l.outside : [room.name, if (wall != null) _l.wallOf(wall.side.name)].join(' · ');
+    final picked = await showModalBottomSheet<(MarkKind, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) {
+        final theme = Theme.of(context);
+        Widget group(String title, MarkKind kind, Map<String, LegendEntry> entries) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 4),
+              child: Text(
+                title,
+                style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final entry in entries.entries)
+                  ActionChip(
+                    avatar: _Swatch(entry.value.color, square: kind == MarkKind.finding),
+                    label: Text(entry.value.label),
+                    onPressed: () => Navigator.of(context).pop((kind, entry.key)),
+                  ),
+              ],
+            ),
+          ],
+        );
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_l.addMark, style: theme.textTheme.titleMedium),
+                Text(where, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                group(_l.findings, MarkKind.finding, _c.catalog.findings),
+                group(_l.samples, MarkKind.sample, _c.catalog.samples),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    final mark = _c.addMark(picked.$1, picked.$2, at);
+    widget.onMarkPlaced?.call(mark);
+  }
+
+  /// The rooms of this floor in the order they are walked, to drag into a
+  /// better one.
+  Future<void> _editWalkOrder() {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => ListenableBuilder(
+        listenable: _c,
+        builder: (context, _) {
+          final theme = Theme.of(context);
+          final rooms = _c.floor.walkOrder;
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                    child: Text('${_l.walkOrder}: ${_c.floor.name}', style: theme.textTheme.titleMedium),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                    child: Text(
+                      _l.walkOrderHint,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ),
+                  Flexible(
+                    child: ReorderableListView.builder(
+                      key: const ValueKey('plan-walk-order'),
+                      shrinkWrap: true,
+                      buildDefaultDragHandles: false,
+                      itemCount: rooms.length,
+                      // onReorderItem only exists from Flutter 3.41.
+                      // ignore: deprecated_member_use
+                      onReorder: (from, to) => _c.reorderRoom(from, to > from ? to - 1 : to),
+                      itemBuilder: (context, index) => ListTile(
+                        key: ValueKey(rooms[index].id),
+                        dense: true,
+                        leading: CircleAvatar(
+                          radius: 14,
+                          backgroundColor: widget.style.label,
+                          child: Text(
+                            '${index + 1}',
+                            style: TextStyle(color: widget.style.background, fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        title: Text(rooms[index].name),
+                        trailing: ReorderableDragStartListener(index: index, child: const Icon(Icons.drag_handle)),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.door_front_door_outlined),
+                      label: Text(_l.renumber),
+                      onPressed: _c.renumber,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Which way the top of the plan faces.
+  Future<void> _editNorth() {
+    const points = {'N': 0, 'NE': 45, 'E': 90, 'SE': 135, 'S': 180, 'SW': 225, 'W': 270, 'NW': 315};
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => ListenableBuilder(
+        listenable: _c,
+        builder: (context, _) {
+          final theme = Theme.of(context);
+          final north = _c.document.north;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(_l.setNorth, style: theme.textTheme.titleMedium),
+                            Text(
+                              _l.northHint,
+                              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (north != null) PlanCompass(north: north, size: 64, style: widget.style),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final point in points.entries)
+                        ChoiceChip(
+                          label: Text(point.key),
+                          selected: north == point.value,
+                          showCheckmark: false,
+                          onSelected: (_) => _c.setNorth(point.value),
+                        ),
+                      ChoiceChip(
+                        label: Text(_l.northNotSet),
+                        selected: north == null,
+                        showCheckmark: false,
+                        onSelected: (_) => _c.setNorth(null),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text('${_l.degrees}: ${north == null ? _l.northNotSet : '$north°'}'),
+                  Slider(
+                    key: const ValueKey('plan-north-slider'),
+                    value: (north ?? 0).toDouble(),
+                    max: 355,
+                    divisions: 71,
+                    onChangeStart: (_) => _c.beginGesture(),
+                    onChangeEnd: (_) => _c.endGesture(),
+                    onChanged: (value) => _c.setNorth(value.round()),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   // ---- dialogs --------------------------------------------------------------
@@ -486,10 +716,54 @@ class _PlanEditorState extends State<PlanEditor> {
       builder: (context, _) => Column(
         children: [
           _floorBar(context),
+          _layerBar(context),
           Expanded(child: _canvas(context)),
           _selectionBar(context),
           _paletteBar(context),
         ],
+      ),
+    );
+  }
+
+  Widget _layerBar(BuildContext context) {
+    final theme = Theme.of(context);
+    Widget segment(PlanLayer layer, String label) {
+      final on = _layer == layer;
+      return Expanded(
+        child: InkWell(
+          key: ValueKey('plan-layer-${layer.name}'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => _setLayer(layer),
+          child: Container(
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: on ? theme.colorScheme.surface : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              boxShadow: on ? const [BoxShadow(color: Color(0x1F000000), blurRadius: 2, offset: Offset(0, 1))] : null,
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: on ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(children: [segment(PlanLayer.marks, _l.layerMarks), segment(PlanLayer.scope, _l.layerScope)]),
       ),
     );
   }
@@ -531,6 +805,9 @@ class _PlanEditorState extends State<PlanEditor> {
               PopupMenuItem(value: 'fit', child: Text(_l.fitToScreen)),
               PopupMenuItem(value: 'front', child: Text(_l.setFrontDoor)),
               PopupMenuItem(value: 'scale', child: Text(_l.setScale)),
+              PopupMenuItem(value: 'north', child: Text(_l.setNorth)),
+              if (_c.floor.rooms.length > 1) PopupMenuItem(value: 'walk', child: Text(_l.walkOrder)),
+              if (_c.canRotatePlan) PopupMenuItem(value: 'turn', child: Text(_l.rotatePlan)),
               if (_c.floor.backdrop != null) ...[
                 CheckedPopupMenuItem(
                   value: 'fade',
@@ -562,6 +839,13 @@ class _PlanEditorState extends State<PlanEditor> {
       case 'scale':
         setState(() => _measureFrom = null);
         _c.tool = const MeasureTool();
+      case 'north':
+        await _editNorth();
+      case 'walk':
+        await _editWalkOrder();
+      case 'turn':
+        _c.rotatePlan();
+        setState(() => _viewport = _fit(_size));
       case 'fade':
         final picture = _c.floor.backdrop;
         if (picture != null) _c.setBackdrop(picture.copyWith(opacity: picture.opacity < 1 ? 1 : 0.45));
@@ -595,7 +879,7 @@ class _PlanEditorState extends State<PlanEditor> {
           _ => _l.tapToPlace,
         };
         final toCheckRooms = _c.unconfirmedRooms;
-        final toCheckBoxes = _c.suggestedScopes;
+        final toCheckBoxes = _onScope ? _c.suggestedScopes : 0;
         return Stack(
           children: [
             Positioned.fill(
@@ -603,6 +887,7 @@ class _PlanEditorState extends State<PlanEditor> {
                 key: const ValueKey('plan-canvas'),
                 behavior: HitTestBehavior.opaque,
                 onTapUp: (details) => _onTap(details.localPosition),
+                onLongPressStart: (details) => _onHold(details.localPosition),
                 onScaleStart: _onScaleStart,
                 onScaleUpdate: _onScaleUpdate,
                 onScaleEnd: (_) {
@@ -615,7 +900,7 @@ class _PlanEditorState extends State<PlanEditor> {
                     floor: floor,
                     document: _c.document,
                     viewport: viewport,
-                    style: widget.style,
+                    style: widget.style.copyWith(showMarks: !_onScope, showScopes: _onScope),
                     catalog: _c.catalog,
                     selection: _c.selection,
                     underlay: _c.showFloorBelow ? _c.floorBelow : null,
@@ -639,6 +924,16 @@ class _PlanEditorState extends State<PlanEditor> {
                       border: Border.all(color: Colors.white, width: 2),
                     ),
                   ),
+                ),
+              ),
+            if (_c.document.north != null)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: GestureDetector(
+                  key: const ValueKey('plan-compass'),
+                  onTap: _editNorth,
+                  child: PlanCompass(north: _c.document.north!, style: widget.style),
                 ),
               ),
             if (floor.isBlank && toolHint == null)
@@ -880,7 +1175,6 @@ class _PlanEditorState extends State<PlanEditor> {
       _Palette.walls: _l.walls,
       _Palette.fixtures: _l.fixtures,
       _Palette.marks: _l.marks,
-      _Palette.removal: _l.removal,
     };
     return Material(
       color: theme.colorScheme.surface,
@@ -890,40 +1184,41 @@ class _PlanEditorState extends State<PlanEditor> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              height: 40,
-              child: Row(
-                children: [
-                  for (final entry in names.entries)
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => setState(() => _palette = entry.key),
-                        child: Container(
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(
-                                width: 2,
-                                color: _palette == entry.key ? theme.colorScheme.primary : Colors.transparent,
+            if (!_onScope)
+              SizedBox(
+                height: 40,
+                child: Row(
+                  children: [
+                    for (final entry in names.entries)
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() => _palette = entry.key),
+                          child: Container(
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  width: 2,
+                                  color: _palette == entry.key ? theme.colorScheme.primary : Colors.transparent,
+                                ),
                               ),
                             ),
-                          ),
-                          child: Text(
-                            entry.value,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: _palette == entry.key
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
+                            child: Text(
+                              entry.value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: _palette == entry.key
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
             // Marks get a row each for findings and samples, so both kinds
             // are in sight without scrolling past the other.
             for (final (index, row) in _paletteRows().indexed)
@@ -956,7 +1251,7 @@ class _PlanEditorState extends State<PlanEditor> {
   List<List<Widget>> _paletteRows() {
     final catalog = _c.catalog;
     final tool = _c.tool;
-    switch (_palette) {
+    switch (_onScope ? _Palette.removal : _palette) {
       case _Palette.rooms:
         return [
           [

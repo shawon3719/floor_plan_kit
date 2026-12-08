@@ -246,8 +246,9 @@ void main() {
         return (await codec.getNextFrame()).image;
       });
       expect(image!.width, 400);
-      // 56 x 46 ft with the margin, plus the title band and a one-line key.
-      expect(image.height, closeTo(400 * 46 / 56 + 18 + 20, 3));
+      // 56 x 46 ft with the margin, plus the title band, the scale bar strip
+      // and a one-line key.
+      expect(image.height, closeTo(400 * 46 / 56 + 18 + 16 + 20, 3));
       expect(await tester.runAsync(() => PlanExport.toPng(controller.document, 'nope')), isNull);
     });
   });

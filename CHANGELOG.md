@@ -1,3 +1,13 @@
+## 0.3.0
+
+- Two layers in the editor: "Findings & samples" and "Removal". One plan, two views of it, so marks and removal boxes never crowd each other. The Removal palette tab is replaced by the layer switch; open on either with `PlanEditor(initialLayer:)`.
+- Hold a finger on the plan to add a mark right there: a sheet names the room and nearest wall and offers every finding and sample type.
+- North: "Set north" in the menu, `PlanController.setNorth`, and a compass on the editor, on `PlanView` (`showCompass`) and in exports. `PlanCompass` and `paintPlanCompass` draw it anywhere else.
+- Rotate the whole plan a quarter turn, every floor together, with north following (`PlanController.rotatePlan`, `canRotatePlan`).
+- Walk order: a sheet to drag rooms into the order they are walked, and to number them again from the front door.
+- `PlanExport` adds a north arrow, a scale bar in the plan's unit and a `footer` line (`compass`, `scaleBar`, `footer`). The picture is a little taller than before because of the scale bar strip; pass `scaleBar: false` for the old shape.
+- New words in `PlanLabels` for all of the above.
+
 ## 0.2.0
 
 - Sizes in metres: `PlanStyle.unit` (`PlanUnit.feet` or `PlanUnit.metres`) changes what is shown and typed. The stored plan stays in feet.

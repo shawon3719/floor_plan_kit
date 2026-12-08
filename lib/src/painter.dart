@@ -796,3 +796,84 @@ List<(PlanMark, double)> spreadMarks(List<PlanMark> marks, PlanViewport viewport
   }
   return out;
 }
+
+/// Draws a compass: a ring, an arrow pointing north and an "N".
+///
+/// [north] is the compass bearing (0 to 359) of the top of the page, as kept
+/// in [PlanDocument.north]: with 90 the top faces east, so the arrow points
+/// left.
+void paintPlanCompass(
+  Canvas canvas,
+  Offset centre,
+  double radius,
+  int north, {
+  Color ink = const Color(0xFF0F172A),
+  Color paper = const Color(0xFFFFFFFF),
+  String? fontFamily,
+}) {
+  final unit = radius / 26;
+  canvas.save();
+  canvas.translate(centre.dx, centre.dy);
+  canvas.rotate(-north * math.pi / 180);
+  canvas.drawCircle(Offset.zero, radius, Paint()..color = paper);
+  canvas.drawCircle(
+    Offset.zero,
+    radius,
+    Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1, 1.5 * unit),
+  );
+  canvas.drawPath(
+    Path()
+      ..moveTo(0, -21 * unit)
+      ..lineTo(7 * unit, 3 * unit)
+      ..lineTo(0, -2 * unit)
+      ..lineTo(-7 * unit, 3 * unit)
+      ..close(),
+    Paint()..color = ink,
+  );
+  final letter = TextPainter(
+    text: TextSpan(
+      text: 'N',
+      style: TextStyle(color: ink, fontSize: 12 * unit, fontWeight: FontWeight.w700, height: 1, fontFamily: fontFamily),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  letter.paint(canvas, Offset(-letter.width / 2, 6 * unit));
+  letter.dispose();
+  canvas.restore();
+}
+
+/// A small compass showing where north is on a plan. See [paintPlanCompass].
+class PlanCompass extends StatelessWidget {
+  /// The compass bearing of the top of the page.
+  final int north;
+  final double size;
+  final PlanStyle style;
+
+  const PlanCompass({super.key, required this.north, this.size = 44, this.style = const PlanStyle()});
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _CompassPainter(north, style));
+}
+
+class _CompassPainter extends CustomPainter {
+  final int north;
+  final PlanStyle style;
+  const _CompassPainter(this.north, this.style);
+
+  @override
+  void paint(Canvas canvas, Size size) => paintPlanCompass(
+    canvas,
+    size.center(Offset.zero),
+    size.shortestSide / 2 - 1,
+    north,
+    ink: style.label,
+    paper: style.background,
+    fontFamily: style.fontFamily,
+  );
+
+  @override
+  bool shouldRepaint(_CompassPainter old) => old.north != north || old.style != style;
+}

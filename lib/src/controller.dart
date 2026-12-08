@@ -584,6 +584,89 @@ class PlanController extends ChangeNotifier {
     );
   }
 
+  /// Whether [rotatePlan] can run: a floor with a picture under it cannot be
+  /// turned, because the picture would stay where it was.
+  bool get canRotatePlan =>
+      _document.floors.any((f) => f.rooms.isNotEmpty) && _document.floors.every((f) => f.backdrop == null);
+
+  /// Turns the whole plan a quarter clockwise: every floor, about the middle
+  /// of the active one, so the floors stay lined up. North turns with it.
+  void rotatePlan() {
+    if (!canRotatePlan) return;
+    final rooms = (floor.rooms.isEmpty ? _document.floors.firstWhere((f) => f.rooms.isNotEmpty) : floor).rooms;
+    final left = rooms.map((r) => r.x).reduce(math.min), right = rooms.map((r) => r.right).reduce(math.max);
+    final top = rooms.map((r) => r.y).reduce(math.min), bottom = rooms.map((r) => r.bottom).reduce(math.max);
+    final cx = PlanGeometry.grid((left + right) / 2), cy = PlanGeometry.grid((top + bottom) / 2);
+    PlanSide turn(PlanSide s) => switch (s) {
+      PlanSide.n => PlanSide.e,
+      PlanSide.e => PlanSide.s,
+      PlanSide.s => PlanSide.w,
+      PlanSide.w => PlanSide.n,
+    };
+    Offset point(double x, double y) => Offset(cx + cy - y, cy - cx + x);
+    Offset corner(double x, double y, double h) => Offset(cx + cy - y - h, cy - cx + x);
+    PlanFloor turned(PlanFloor f) {
+      final heights = {for (final r in f.rooms) r.id: r.h};
+      return f.copyWith(
+        rooms: [
+          for (final r in f.rooms)
+            r.copyWith(
+              x: corner(r.x, r.y, r.h).dx,
+              y: corner(r.x, r.y, r.h).dy,
+              w: r.h,
+              h: r.w,
+              notch: () => r.notch == null
+                  ? null
+                  : RoomNotch(
+                      corner: switch (r.notch!.corner) {
+                        NotchCorner.ne => NotchCorner.se,
+                        NotchCorner.se => NotchCorner.sw,
+                        NotchCorner.sw => NotchCorner.nw,
+                        NotchCorner.nw => NotchCorner.ne,
+                      },
+                      w: r.notch!.h,
+                      h: r.notch!.w,
+                    ),
+              corners: r.corners.turned,
+            ),
+        ],
+        openings: [
+          for (final o in f.openings)
+            o.copyWith(
+              side: turn(o.side),
+              offset: o.side.horizontal ? o.offset : math.max(0, (heights[o.room] ?? 0) - o.offset - o.width),
+            ),
+        ],
+        fixtures: [
+          for (final x in f.fixtures) x.copyWith(x: point(x.x, x.y).dx, y: point(x.x, x.y).dy, rot: (x.rot + 90) % 360),
+        ],
+        marks: [for (final m in f.marks) m.copyWith(x: point(m.x, m.y).dx, y: point(m.x, m.y).dy)],
+        scopes: [
+          for (final s in f.scopes)
+            s.copyWith(x: corner(s.x, s.y, s.h).dx, y: corner(s.x, s.y, s.h).dy, w: s.h, h: s.w),
+        ],
+      );
+    }
+
+    final front = _document.front;
+    final north = _document.north;
+    _apply(
+      _document.copyWith(
+        north: () => north == null ? null : (north + 270) % 360,
+        front: () => front == null ? null : PlanFront(floor: front.floor, room: front.room, side: turn(front.side)),
+        floors: [for (final f in _document.floors) turned(f)],
+      ),
+    );
+  }
+
+  /// Sets the compass bearing of the top of the page (0 to 359). Null means
+  /// it was not set.
+  void setNorth(int? bearing) {
+    final next = bearing == null ? null : (bearing % 360 + 360) % 360;
+    if (next == _document.north) return;
+    _apply(_document.copyWith(north: () => next));
+  }
+
   /// Rounds (or squares, with zero) the corners of a room.
   void setRoomCorners(String id, RoomCorners corners) => _updateRoom(id, (r) => r.copyWith(corners: corners));
 
