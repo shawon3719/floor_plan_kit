@@ -1,3 +1,8 @@
+## 0.3.2
+
+- The editor's own Save buttons keep a normal size whatever the host app's theme says. An app whose filled buttons fill their width (`minimumSize: Size.fromHeight(...)`) could not lay out the "Not accessible" sheet for a room or a wall, so the reason could not be saved.
+- Tests for duplicating and deleting rooms in every order, and for holding the plan to add a mark while something is selected.
+
 ## 0.3.1
 
 - Your own marks, names and colours, made easy: `PlanCatalog.withFinding`, `withSample`, `withScope`, `without` and `copyWith` rename, recolour, add or drop a legend line.

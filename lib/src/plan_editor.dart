@@ -82,6 +82,11 @@ enum _Palette { rooms, walls, fixtures, marks, removal }
 
 enum _Legend { finding, sample, scope }
 
+/// The editor's own buttons keep a normal size whatever the host app's
+/// theme says: a theme that makes filled buttons full width (a common
+/// choice for forms) would otherwise break one placed in a row.
+const _compactButton = ButtonStyle(minimumSize: WidgetStatePropertyAll(Size(64, 40)));
+
 class _Drag {
   final PlanSelection selection;
   final PlanCorner? corner;
@@ -580,7 +585,11 @@ class _PlanEditorState extends State<PlanEditor> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(_l.cancel)),
-          FilledButton(onPressed: () => Navigator.of(context).pop(text.text), child: Text(_l.save)),
+          FilledButton(
+            style: _compactButton,
+            onPressed: () => Navigator.of(context).pop(text.text),
+            child: Text(_l.save),
+          ),
         ],
       ),
     );
@@ -626,7 +635,11 @@ class _PlanEditorState extends State<PlanEditor> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: Text(_l.cancel)),
-          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: Text(_l.save)),
+          FilledButton(
+            style: _compactButton,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(_l.save),
+          ),
         ],
       ),
     );
@@ -1566,7 +1579,7 @@ class _LegendDialogState extends State<_LegendDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l.cancel)),
-        FilledButton(onPressed: _save, child: Text(l.save)),
+        FilledButton(style: _compactButton, onPressed: _save, child: Text(l.save)),
       ],
     );
   }
@@ -1655,6 +1668,7 @@ class _AccessSheetState extends State<_AccessSheet> {
                   ),
                 const Spacer(),
                 FilledButton(
+                  style: _compactButton,
                   onPressed: () => Navigator.of(
                     context,
                   ).pop(RoomAccess(reason: _reason, note: _note.text.trim(), photoKey: _photoKey)),

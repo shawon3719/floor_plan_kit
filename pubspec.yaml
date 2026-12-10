@@ -3,7 +3,7 @@ description: >-
   Phone-first floor plan editor and viewer for Flutter. Draw rooms by tap or
   finger, add doors, fixtures and inspection marks, trace a scan, export PNG.
   Plain JSON model.
-version: 0.3.1
+version: 0.3.2
 homepage: https://github.com/shawon3719/floor_plan_kit
 repository: https://github.com/shawon3719/floor_plan_kit
 issue_tracker: https://github.com/shawon3719/floor_plan_kit/issues
