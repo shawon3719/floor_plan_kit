@@ -146,7 +146,7 @@ editor shows. Sizes are approximate by design: this is a sketch, not a survey.
 
 | Part | What it holds |
 |---|---|
-| Room | A rectangle or an L, optionally with rounded corners, a name and type, its place in the walk order, and optionally why it could not be assessed |
+| Room | A rectangle or an L (optionally with rounded corners), or any outline drawn by its corners with straight or curved walls; a name and type, its place in the walk order, and optionally why it could not be assessed |
 | Opening | A door, window, stairs, plain opening or an inaccessible stretch, on one side of a room |
 | Fixture | Tub, shower, toilet, sink, dishwasher, washer/dryer, water heater, air handler |
 | Mark | A finding (moisture, water damage, thermal, growth) or a numbered sample (air, swab, tape lift, wall cavity) |
@@ -214,8 +214,14 @@ drawn. Pass your own to any of them.
 
 - Tap a palette item to add it. Rooms land beside the last one; everything
   else waits for a tap on the plan.
-- Tap an element to select it. Drag a selected element to move it, drag a
-  corner to resize.
+- Tap an element to select it. Drag a selected element to move it.
+- A selected room has a handle on each of its real corners (also the inside
+  corner of an L) and a dot in the middle of each wall. Drag a corner to move
+  it; with "Keep walls square" on (the menu), level and upright walls stay so
+  and a rectangle stays a rectangle. Drag a wall's dot to move that wall.
+- Hold a wall's dot to add a corner there; hold a corner to take it away.
+- "Curve walls" on the selection bar: then dragging a wall's dot bows the wall
+  out or in. Drag it back near straight and it snaps straight.
 - One finger on empty space pans. Two fingers zoom.
 - With the Draw tool, one finger draws a room's outline. Lift to square it up.
 - "Set the scale": tap both ends of a wall, then type its real length.

@@ -9,6 +9,7 @@ import 'catalog.dart';
 import 'controller.dart';
 import 'geometry.dart';
 import 'model.dart';
+import 'outline.dart';
 import 'units.dart';
 
 /// Maps plan feet to screen pixels.
@@ -307,7 +308,9 @@ class PlanPainter extends CustomPainter {
       Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
       target,
       Paint()
-        ..filterQuality = FilterQuality.medium
+        // Zoomed into a room the picture is enlarged: the best filter keeps
+        // the small print of a plan readable.
+        ..filterQuality = FilterQuality.high
         ..color = Color.fromRGBO(0, 0, 0, picture.opacity),
     );
   }
@@ -388,6 +391,7 @@ class PlanPainter extends CustomPainter {
 
   void _roomLabel(Canvas canvas, PlanRoom room, int number) {
     var cy = room.centerY;
+    var cx = room.centerX;
     var corner = Offset(room.x, room.y);
     final notch = room.shape == RoomShape.l ? room.notch : null;
     if (notch != null) {
@@ -395,12 +399,19 @@ class PlanPainter extends CustomPainter {
       cy = north ? room.y + notch.h + (room.h - notch.h) / 2 : room.y + (room.h - notch.h) / 2;
       if (notch.corner == NotchCorner.nw) corner = Offset(room.x + notch.w, room.y);
     }
-    var centre = _p(Offset(room.centerX, cy));
+    if (room.isPolygon) {
+      final at = PlanGeometry.labelPoint(room);
+      cx = at.dx;
+      cy = at.dy;
+      // The badge sits just inside the corner nearest the top left.
+      corner = PlanGeometry.polygon(room).reduce((a, b) => a.dx + a.dy <= b.dx + b.dy ? a : b);
+    }
+    var centre = _p(Offset(cx, cy));
     final pixelW = room.w * _s, pixelH = room.h * _s;
     final numbered = style.showNumbers && number > 0;
     // In a short room the name would sit on the number badge: centre it in
     // what is left of the room beside the badge instead.
-    final beside = numbered && notch == null && pixelH < 74 && pixelW >= 70;
+    final beside = numbered && notch == null && !room.isPolygon && pixelH < 74 && pixelW >= 70;
     final labelW = beside ? pixelW - 28 : pixelW;
     if (beside) centre = centre.translate(14, 0);
     final size = (labelW / math.max(6, room.name.length) * 1.5).clamp(9.0, 15.0);
@@ -439,7 +450,7 @@ class PlanPainter extends CustomPainter {
     final segment = PlanGeometry.openingSegment(opening, floor);
     if (segment == null) return;
     final a = _p(segment.$1), b = _p(segment.$2);
-    final inward = PlanGeometry.inward(opening.side);
+    final inward = PlanGeometry.openingInward(opening, floor);
     final gap = Paint()
       ..color = style.background
       ..strokeWidth = _wallWidth + 2.5;
@@ -533,7 +544,7 @@ class PlanPainter extends CustomPainter {
           4,
         );
         final mid = Offset.lerp(a, b, 0.5)! + inward * 11;
-        _text(canvas, 'INACCESSIBLE', mid, 8.5, style.blocked, bold: true, vertical: !opening.side.horizontal);
+        _text(canvas, 'INACCESSIBLE', mid, 8.5, style.blocked, bold: true, vertical: inward.dx.abs() > inward.dy.abs());
     }
   }
 
@@ -617,12 +628,7 @@ class PlanPainter extends CustomPainter {
 
   void _front(Canvas canvas, PlanRoom room, PlanSide side) {
     final out = -PlanGeometry.inward(side);
-    final wall = switch (side) {
-      PlanSide.n => Offset(room.centerX, room.y),
-      PlanSide.s => Offset(room.centerX, room.bottom),
-      PlanSide.w => Offset(room.x, room.centerY),
-      PlanSide.e => Offset(room.right, room.centerY),
-    };
+    final wall = PlanGeometry.frontPoint(room, side);
     final tip = _p(wall) + out * 8;
     final base = _p(wall) + out * 22;
     final across = Offset(-out.dy, out.dx) * 7;
@@ -650,13 +656,47 @@ class PlanPainter extends CustomPainter {
         final room = floor.room(selected.id);
         if (room == null) return;
         canvas.drawPath(_path(room), accent);
-        final box = Rect.fromPoints(_p(Offset(room.x, room.y)), _p(Offset(room.right, room.bottom)));
-        handles(box);
+        final box = _path(room).getBounds();
+        final corners = PlanGeometry.polygon(room);
+        // Each wall's length beside it, and a dot in its middle to drag it
+        // (or bend it, or hold it for a new corner).
+        for (var i = 0; i < corners.length; i++) {
+          final (a, b, bulge) = PlanGeometry.wall(room, i);
+          final middle = _p(PlanGeometry.wallMiddle(room, i));
+          final length = wallLength(a, b, bulge);
+          if (length * _s >= 46) {
+            final out = -wallInward(a, b, bulge, 0.5);
+            _text(canvas, style.unit.length(length), middle + out * 16, 10, style.accent, bold: true);
+          }
+          final dot = Path()
+            ..addPolygon([
+              middle + const Offset(0, -6.5),
+              middle + const Offset(6.5, 0),
+              middle + const Offset(0, 6.5),
+              middle + const Offset(-6.5, 0),
+            ], true);
+          canvas.drawPath(dot, Paint()..color = style.accent);
+          canvas.drawPath(
+            dot,
+            Paint()
+              ..color = const Color(0xFFFFFFFF)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5,
+          );
+        }
+        // The corners where they really are, so each can be dragged.
+        for (final corner in corners) {
+          canvas.drawCircle(_p(corner), 9, Paint()..color = const Color(0xFFFFFFFF));
+          canvas.drawCircle(_p(corner), 9, accent);
+        }
         // Live size, so the room can be drawn to a known dimension.
+        final square = room.shape == RoomShape.rect;
         _pill(
           canvas,
-          '${style.unit.length(room.w)} × ${style.unit.length(room.h)}  ·  ≈ ${style.unit.area(room.area)}',
-          Offset(box.center.dx, box.top - 20),
+          square
+              ? '${style.unit.length(room.w)} × ${style.unit.length(room.h)}  ·  ≈ ${style.unit.area(room.area)}'
+              : '≈ ${style.unit.area(room.area)}',
+          Offset(box.center.dx, box.top - 34),
         );
       case PlanElement.scope:
         for (final scope in floor.scopes) {

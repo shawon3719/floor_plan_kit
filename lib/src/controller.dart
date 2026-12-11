@@ -1,11 +1,12 @@
 import 'dart:math' as math;
-import 'dart:ui' show Offset;
+import 'dart:ui' show Offset, Rect;
 
 import 'package:flutter/foundation.dart';
 
 import 'catalog.dart';
 import 'geometry.dart';
 import 'model.dart';
+import 'outline.dart';
 import 'rules.dart';
 import 'sketch.dart';
 
@@ -108,6 +109,7 @@ class PlanController extends ChangeNotifier {
   PlanSelection? _selection;
   PlanTool _tool = const SelectTool();
   bool _snapToRooms = true;
+  bool _keepSquare = true;
   bool _showFloorBelow = false;
 
   final List<PlanDocument> _undo = [];
@@ -121,6 +123,11 @@ class PlanController extends ChangeNotifier {
   PlanSelection? get selection => _selection;
   PlanTool get tool => _tool;
   bool get snapToRooms => _snapToRooms;
+
+  /// While a corner is dragged, walls that run level or upright stay so (the
+  /// corner at their other end follows). Off, a corner moves on its own and
+  /// the walls meeting there can slant.
+  bool get keepSquare => _keepSquare;
   bool get showFloorBelow => _showFloorBelow;
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
@@ -145,6 +152,11 @@ class PlanController extends ChangeNotifier {
 
   set snapToRooms(bool value) {
     _snapToRooms = value;
+    notifyListeners();
+  }
+
+  set keepSquare(bool value) {
+    _keepSquare = value;
     notifyListeners();
   }
 
@@ -275,21 +287,27 @@ class PlanController extends ChangeNotifier {
       f.copyWith(
         rooms: [
           for (final r in f.rooms)
-            r.copyWith(
-              x: g(r.x),
-              y: g(r.y),
-              w: math.max(1, g(r.right) - g(r.x)),
-              h: math.max(1, g(r.bottom) - g(r.y)),
-              notch: () => r.notch == null
-                  ? null
-                  : RoomNotch(corner: r.notch!.corner, w: r.notch!.w * factor, h: r.notch!.h * factor),
-              corners: RoomCorners(
-                nw: r.corners.nw * factor,
-                ne: r.corners.ne * factor,
-                se: r.corners.se * factor,
-                sw: r.corners.sw * factor,
+            if (r.isPolygon)
+              r.withOutline(
+                [for (final p in PlanGeometry.polygon(r)) p * factor],
+                [for (final b in PlanGeometry.bulgesOf(r)) b * factor],
+              )
+            else
+              r.copyWith(
+                x: g(r.x),
+                y: g(r.y),
+                w: math.max(1, g(r.right) - g(r.x)),
+                h: math.max(1, g(r.bottom) - g(r.y)),
+                notch: () => r.notch == null
+                    ? null
+                    : RoomNotch(corner: r.notch!.corner, w: r.notch!.w * factor, h: r.notch!.h * factor),
+                corners: RoomCorners(
+                  nw: r.corners.nw * factor,
+                  ne: r.corners.ne * factor,
+                  se: r.corners.se * factor,
+                  sw: r.corners.sw * factor,
+                ),
               ),
-            ),
         ],
         openings: [for (final o in f.openings) o.copyWith(offset: o.offset * factor, width: o.width * factor)],
         fixtures: [for (final x in f.fixtures) x.copyWith(x: x.x * factor, y: x.y * factor)],
@@ -452,6 +470,7 @@ class PlanController extends ChangeNotifier {
         bottom = math.max(py, top + min);
     }
     final w = right - left, h = bottom - top;
+    if (room.isPolygon) return _fitRoom(room, Rect.fromLTWH(left, top, w, h));
     final notch = room.notch == null
         ? null
         : RoomNotch(
@@ -462,12 +481,219 @@ class PlanController extends ChangeNotifier {
     _updateRoom(id, (r) => r.copyWith(x: left, y: top, w: w, h: h, notch: () => notch));
   }
 
+  void _fitRoom(PlanRoom room, Rect box) {
+    final f = floor;
+    final after = PlanGeometry.fitBox(room, box);
+    _applyFloor(
+      f.copyWith(
+        rooms: [for (final r in f.rooms) r.id == room.id ? after : r],
+        openings: PlanGeometry.stretchOpenings(room, after, f.openings),
+      ),
+    );
+  }
+
+  // ---- corners and walls ----------------------------------------------------
+
+  /// Puts a reshaped room in place and moves its openings onto its new walls.
+  void _reshaped(PlanRoom before, PlanRoom after, {required bool sameWalls}) {
+    final f = floor;
+    _applyFloor(
+      f.copyWith(
+        rooms: [for (final r in f.rooms) r.id == before.id ? after : r],
+        openings: PlanGeometry.refitOpenings(before, after, f.openings, sameWalls: sameWalls),
+      ),
+    );
+  }
+
+  /// Lines a dragged value up with [own] values within half a foot, then
+  /// with other rooms' edges (when snapping to rooms), else the grid.
+  double _snapValue(double value, Iterable<double> own, Iterable<double> rooms) {
+    double? best;
+    for (final t in own) {
+      final d = t - value;
+      if (d.abs() <= 0.5 && (best == null || d.abs() < best.abs())) best = d;
+    }
+    if (best != null) return value + best;
+    return PlanGeometry.snapEdge(value, rooms, snapToRooms: _snapToRooms);
+  }
+
+  ({List<double> xs, List<double> ys}) _otherEdges(String id) {
+    final xs = <double>[], ys = <double>[];
+    for (final o in floor.rooms) {
+      if (o.id == id) continue;
+      xs.addAll([o.x, o.right]);
+      ys.addAll([o.y, o.bottom]);
+      if (o.isPolygon) {
+        for (final p in PlanGeometry.polygon(o)) {
+          xs.add(p.dx);
+          ys.add(p.dy);
+        }
+      }
+    }
+    return (xs: xs, ys: ys);
+  }
+
+  /// Drags corner [index] of a room's outline (see [PlanGeometry.polygon]) to
+  /// [to], in plan feet. The corner lines up with the room's other corners,
+  /// then with other rooms, then the half-foot grid. With [keepSquare] the
+  /// level and upright walls meeting there stay so. A rectangle or an L that
+  /// is still one keeps its shape; otherwise the room becomes one drawn by
+  /// its corners. Returns the corner's number afterwards (it changes when a
+  /// rounded room turns into corners), for the next step of the drag.
+  int moveRoomCorner(String id, int index, Offset to) {
+    final room = floor.room(id);
+    if (room == null) return index;
+    final points = PlanGeometry.polygon(room);
+    if (index < 0 || index >= points.length) return index;
+    final bulges = PlanGeometry.bulgesOf(room);
+    final edges = _otherEdges(id);
+    // Line up with the room's other corners, but not with a neighbour that
+    // follows this corner (it would hold the corner where it already is).
+    final corner = points[index];
+    final n = points.length;
+    bool follows(int i, bool alongX) {
+      if (!_keepSquare || (i != (index + 1) % n && i != (index - 1 + n) % n)) return false;
+      return alongX ? (points[i].dx - corner.dx).abs() < 1e-6 : (points[i].dy - corner.dy).abs() < 1e-6;
+    }
+
+    final snapped = Offset(
+      _snapValue(to.dx, [
+        for (var i = 0; i < n; i++)
+          if (i != index && !follows(i, true)) points[i].dx,
+      ], edges.xs),
+      _snapValue(to.dy, [
+        for (var i = 0; i < n; i++)
+          if (i != index && !follows(i, false)) points[i].dy,
+      ], edges.ys),
+    );
+    final moved = PlanGeometry.movedCorner(points, bulges, index, snapped, keepSquare: _keepSquare);
+    if (moved == null) return index;
+    final after = PlanGeometry.reshape(room, moved, bulges);
+    _reshaped(room, after, sameWalls: room.isPolygon);
+    if (room.isPolygon || !after.isPolygon) return index;
+    return PlanGeometry.shapeOf(room, sharp: PlanGeometry.movedCorners(room, moved)).corners[index];
+  }
+
+  /// Drags wall [wall] of a room sideways so it passes under [to] (plan
+  /// feet). The walls on either side keep their direction, so dragging a
+  /// wall of a rectangle resizes it. Returns the wall's number afterwards.
+  int moveRoomWall(String id, int wall, Offset to) {
+    final room = floor.room(id);
+    if (room == null) return wall;
+    final points = PlanGeometry.polygon(room);
+    if (wall < 0 || wall >= points.length) return wall;
+    final (a, b, _) = PlanGeometry.wall(room, wall);
+    final normal = wallNormal(a, b);
+    final apex = PlanGeometry.wallMiddle(room, wall);
+    var distance = (to - apex).dx * normal.dx + (to - apex).dy * normal.dy;
+    final edges = _otherEdges(id);
+    if (normal.dx.abs() < 1e-6) {
+      // A level wall: line its new height up like a dragged edge.
+      final y = a.dy + normal.dy * distance;
+      final own = [
+        for (var i = 0; i < points.length; i++)
+          if (i != wall && i != (wall + 1) % points.length) points[i].dy,
+      ];
+      distance = (_snapValue(y, own, edges.ys) - a.dy) * normal.dy;
+    } else if (normal.dy.abs() < 1e-6) {
+      final x = a.dx + normal.dx * distance;
+      final own = [
+        for (var i = 0; i < points.length; i++)
+          if (i != wall && i != (wall + 1) % points.length) points[i].dx,
+      ];
+      distance = (_snapValue(x, own, edges.xs) - a.dx) * normal.dx;
+    } else {
+      distance = PlanGeometry.grid(distance, 0.25);
+    }
+    final moved = PlanGeometry.movedWall(points, wall, distance);
+    if (moved == null) return wall;
+    final after = PlanGeometry.reshape(room, moved, PlanGeometry.bulgesOf(room));
+    _reshaped(room, after, sameWalls: room.isPolygon);
+    if (room.isPolygon || !after.isPolygon) return wall;
+    return PlanGeometry.shapeOf(room, sharp: PlanGeometry.movedCorners(room, moved)).walls[wall];
+  }
+
+  /// Bends wall [wall] of a room so its middle passes under [to]: a curved
+  /// wall. Close to straight it snaps straight. Returns the wall's number
+  /// afterwards.
+  int bendRoomWall(String id, int wall, Offset to) {
+    final room = floor.room(id);
+    if (room == null) return wall;
+    final points = PlanGeometry.polygon(room);
+    if (wall < 0 || wall >= points.length) return wall;
+    final bulges = PlanGeometry.bulgesOf(room);
+    bulges[wall] = PlanGeometry.bulgeToward(points, wall, to);
+    final after = PlanGeometry.reshape(room, points, bulges);
+    _reshaped(room, after, sameWalls: room.isPolygon);
+    if (room.isPolygon || !after.isPolygon) return wall;
+    return PlanGeometry.shapeOf(room).walls[wall];
+  }
+
+  /// Sets how far wall [wall] bows out of the room, in feet (negative bows it
+  /// in, zero straightens it).
+  void setWallBulge(String id, int wall, double bulge) {
+    final room = floor.room(id);
+    if (room == null) return;
+    final shape = PlanGeometry.shapeOf(room);
+    final count = PlanGeometry.wallCount(room);
+    if (wall < 0 || wall >= count) return;
+    final index = room.isPolygon ? wall : shape.walls[wall];
+    final bulges = [...shape.bulges];
+    bulges[index] = bulge;
+    final after = room.isPolygon
+        ? room.withOutline(shape.points, bulges)
+        : PlanGeometry.reshape(room, PlanGeometry.polygon(room), [
+            for (var i = 0; i < count; i++) i == wall ? bulge : 0.0,
+          ]);
+    _reshaped(room, after, sameWalls: room.isPolygon);
+  }
+
+  /// Makes every wall of a room straight again.
+  void straightenWalls(String id) {
+    final room = floor.room(id);
+    if (room == null || !room.isPolygon || room.bulges.isEmpty) return;
+    _reshaped(room, room.withOutline(PlanGeometry.polygon(room)), sameWalls: true);
+  }
+
+  /// Adds a corner in the middle of wall [wall], ready to be dragged. The
+  /// room becomes one drawn by its corners. Returns the new corner's number,
+  /// or null.
+  int? addRoomCorner(String id, int wall) {
+    final room = floor.room(id);
+    if (room == null) return null;
+    final shape = PlanGeometry.shapeOf(room);
+    if (wall < 0 || wall >= PlanGeometry.wallCount(room) || shape.points.length >= kMaxRoomCorners) return null;
+    final index = room.isPolygon ? wall : shape.walls[wall];
+    final (points, bulges) = PlanGeometry.splitWall(shape.points, shape.bulges, index);
+    final after = room.withOutline(points, bulges);
+    if (identical(after, room)) return null;
+    _reshaped(room, after, sameWalls: false);
+    return index + 1;
+  }
+
+  /// Takes corner [index] away; the walls on either side become one. A room
+  /// keeps at least three corners. Returns whether it was removed.
+  bool removeRoomCorner(String id, int index) {
+    final room = floor.room(id);
+    if (room == null) return false;
+    if (index < 0 || index >= PlanGeometry.wallCount(room)) return false;
+    final shape = PlanGeometry.shapeOf(room, sharp: {index});
+    final at = room.isPolygon ? index : shape.corners[index];
+    final result = PlanGeometry.withoutCorner(shape.points, shape.bulges, at);
+    if (result == null) return false;
+    final after = room.withOutline(result.$1, result.$2);
+    if (identical(after, room)) return false;
+    _reshaped(room, after, sameWalls: false);
+    return true;
+  }
+
   /// Sets a room's size in feet, keeping its top left corner where it is.
   /// For when the size is known from a tape or a laser, not judged by eye.
   void setRoomSize(String id, {double? w, double? h, double min = 2}) {
     final room = floor.room(id);
     if (room == null) return;
     final width = math.max(min, w ?? room.w), height = math.max(min, h ?? room.h);
+    if (room.isPolygon) return _fitRoom(room, Rect.fromLTWH(room.x, room.y, width, height));
     final notch = room.notch == null
         ? null
         : RoomNotch(
@@ -562,14 +788,10 @@ class PlanController extends ChangeNotifier {
             w: room.notch!.h,
             h: room.notch!.w,
           );
-    final turned = room.copyWith(
-      x: PlanGeometry.grid(cx - room.h / 2),
-      y: PlanGeometry.grid(cy - room.w / 2),
-      w: room.h,
-      h: room.w,
-      notch: () => notch,
-      corners: room.corners.turned,
-    );
+    final nx = PlanGeometry.grid(cx - room.h / 2), ny = PlanGeometry.grid(cy - room.w / 2);
+    final turned = room.isPolygon
+        ? room.withOutline([for (final p in room.points) Offset(nx + room.h - p.dy, ny + p.dx)], room.bulges)
+        : room.copyWith(x: nx, y: ny, w: room.h, h: room.w, notch: () => notch, corners: room.corners.turned);
     // Openings turn with their wall and keep their distance from its start.
     PlanSide turn(PlanSide s) => switch (s) {
       PlanSide.n => PlanSide.e,
@@ -586,7 +808,8 @@ class PlanController extends ChangeNotifier {
               o.copyWith(
                 side: turn(o.side),
                 // n->e and s->w keep direction; e->s and w->n run the other way.
-                offset: o.side.horizontal ? o.offset : math.max(0, room.h - o.offset - o.width),
+                // On a wall of a room drawn by its corners the wall turns as a whole.
+                offset: o.edge != null || o.side.horizontal ? o.offset : math.max(0, room.h - o.offset - o.width),
               )
             else
               o,
@@ -621,31 +844,36 @@ class PlanController extends ChangeNotifier {
       return f.copyWith(
         rooms: [
           for (final r in f.rooms)
-            r.copyWith(
-              x: corner(r.x, r.y, r.h).dx,
-              y: corner(r.x, r.y, r.h).dy,
-              w: r.h,
-              h: r.w,
-              notch: () => r.notch == null
-                  ? null
-                  : RoomNotch(
-                      corner: switch (r.notch!.corner) {
-                        NotchCorner.ne => NotchCorner.se,
-                        NotchCorner.se => NotchCorner.sw,
-                        NotchCorner.sw => NotchCorner.nw,
-                        NotchCorner.nw => NotchCorner.ne,
-                      },
-                      w: r.notch!.h,
-                      h: r.notch!.w,
-                    ),
-              corners: r.corners.turned,
-            ),
+            if (r.isPolygon)
+              r.withOutline([for (final p in PlanGeometry.polygon(r)) point(p.dx, p.dy)], r.bulges)
+            else
+              r.copyWith(
+                x: corner(r.x, r.y, r.h).dx,
+                y: corner(r.x, r.y, r.h).dy,
+                w: r.h,
+                h: r.w,
+                notch: () => r.notch == null
+                    ? null
+                    : RoomNotch(
+                        corner: switch (r.notch!.corner) {
+                          NotchCorner.ne => NotchCorner.se,
+                          NotchCorner.se => NotchCorner.sw,
+                          NotchCorner.sw => NotchCorner.nw,
+                          NotchCorner.nw => NotchCorner.ne,
+                        },
+                        w: r.notch!.h,
+                        h: r.notch!.w,
+                      ),
+                corners: r.corners.turned,
+              ),
         ],
         openings: [
           for (final o in f.openings)
             o.copyWith(
               side: turn(o.side),
-              offset: o.side.horizontal ? o.offset : math.max(0, (heights[o.room] ?? 0) - o.offset - o.width),
+              offset: o.edge != null || o.side.horizontal
+                  ? o.offset
+                  : math.max(0, (heights[o.room] ?? 0) - o.offset - o.width),
             ),
         ],
         fixtures: [
@@ -772,7 +1000,9 @@ class PlanController extends ChangeNotifier {
     final f = floor;
     final wall = PlanGeometry.nearestWall(f, at, tolerance: tolerance);
     if (wall == null) return null;
-    final length = wall.side.horizontal ? wall.room.w : wall.room.h;
+    final length = wall.edge != null
+        ? PlanGeometry.wallLengthOf(wall.room, wall.edge!)
+        : (wall.side.horizontal ? wall.room.w : wall.room.h);
     final width = math.min(defaultOpeningWidth(type), length);
     final offset = PlanGeometry.grid((wall.along - width / 2).clamp(0.0, length - width), 0.25);
     final opening = PlanOpening(
@@ -780,6 +1010,7 @@ class PlanController extends ChangeNotifier {
       type: type,
       room: wall.room.id,
       side: wall.side,
+      edge: wall.edge,
       offset: offset,
       width: width,
       reason: type == OpeningType.inaccessible ? (reason ?? 'other') : null,
@@ -805,6 +1036,15 @@ class PlanController extends ChangeNotifier {
   static PlanOpening _slid(PlanOpening o, PlanFloor f, Offset to) {
     final room = f.room(o.room);
     if (room == null) return o;
+    final edge = o.edge;
+    if (room.isPolygon && edge != null && edge < room.points.length) {
+      final (a, b, bulge) = PlanGeometry.wall(room, edge);
+      final length = wallLength(a, b, bulge);
+      final along = nearestOnWall(to, a, b, bulge).t * length;
+      return o.copyWith(
+        offset: PlanGeometry.grid((along - o.width / 2).clamp(0.0, math.max(0.0, length - o.width)), 0.25),
+      );
+    }
     final length = o.side.horizontal ? room.w : room.h;
     final along = o.side.horizontal ? to.dx - room.x : to.dy - room.y;
     return o.copyWith(

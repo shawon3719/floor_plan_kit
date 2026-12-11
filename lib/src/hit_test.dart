@@ -9,13 +9,25 @@ import 'painter.dart';
 class PlanHit {
   final PlanSelection? selection;
 
-  /// Set when the point is on a resize handle of the current selection.
+  /// Set when the point is on a resize handle of the selected removal box.
   final PlanCorner? handle;
-  const PlanHit({this.selection, this.handle});
+
+  /// Set when the point is on a corner of the selected room: its number in
+  /// [PlanGeometry.polygon].
+  final int? corner;
+
+  /// Set when the point is on the middle of a wall of the selected room:
+  /// the wall's number (wall `i` runs from corner `i` to the next).
+  final int? wall;
+
+  const PlanHit({this.selection, this.handle, this.corner, this.wall});
 
   static const none = PlanHit();
-  bool get isEmpty => selection == null && handle == null;
+  bool get isEmpty => selection == null && handle == null && corner == null && wall == null;
 }
+
+/// Screen radius around a wall's middle dot that picks it.
+const double kPlanWallHandleReach = 14;
 
 /// Finds the element under [screen], topmost first: a handle of the selected
 /// box, then marks, fixtures, openings, removal boxes and finally rooms.
@@ -30,15 +42,34 @@ PlanHit hitTestPlan(
 }) {
   final scale = viewport.scale;
 
-  // Handles win over everything, with a finger-sized target.
+  // Handles win over everything, with a finger-sized target: the corners
+  // of the selected room where they really are, then its walls' middles.
   Rect? selectedBox;
   if (selection?.element == PlanElement.room) {
     final room = floor.room(selection!.id);
     if (room != null) {
-      selectedBox = Rect.fromPoints(
-        viewport.toScreen(Offset(room.x, room.y)),
-        viewport.toScreen(Offset(room.right, room.bottom)),
-      );
+      const reach = kPlanHandleSize / 2;
+      final corners = PlanGeometry.polygon(room);
+      int? nearest;
+      var best = reach;
+      for (var i = 0; i < corners.length; i++) {
+        final distance = (viewport.toScreen(corners[i]) - screen).distance;
+        if (distance <= best) {
+          best = distance;
+          nearest = i;
+        }
+      }
+      if (nearest != null) return PlanHit(selection: selection, corner: nearest);
+      var bestWall = kPlanWallHandleReach;
+      int? wall;
+      for (var i = 0; i < corners.length; i++) {
+        final distance = (viewport.toScreen(PlanGeometry.wallMiddle(room, i)) - screen).distance;
+        if (distance <= bestWall) {
+          bestWall = distance;
+          wall = i;
+        }
+      }
+      if (wall != null) return PlanHit(selection: selection, wall: wall);
     }
   } else if (selection?.element == PlanElement.scope) {
     for (final s in floor.scopes) {

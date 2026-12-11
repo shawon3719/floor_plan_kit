@@ -89,8 +89,19 @@ const _compactButton = ButtonStyle(minimumSize: WidgetStatePropertyAll(Size(64, 
 
 class _Drag {
   final PlanSelection selection;
-  final PlanCorner? corner;
-  const _Drag(this.selection, this.corner);
+
+  /// A removal box's corner being dragged.
+  final PlanCorner? handle;
+
+  /// A room corner being dragged; its number can change mid-drag.
+  int? corner;
+
+  /// A room wall being dragged (or bent).
+  int? wall;
+
+  _Drag(this.selection, {this.handle, this.corner, this.wall});
+
+  bool get reshaping => handle != null || corner != null || wall != null;
 }
 
 class _PlanEditorState extends State<PlanEditor> {
@@ -105,8 +116,18 @@ class _PlanEditorState extends State<PlanEditor> {
 
   /// The outline being drawn with the draw tool, in screen points.
   List<Offset>? _stroke;
+
+  /// Where the finger went down. A drag only starts once the finger has
+  /// moved a little, so handles are looked for here, not where it started.
+  Offset? _downAt;
   _Palette _palette = _Palette.rooms;
   late PlanLayer _layer = widget.initialLayer;
+
+  /// Dragging a wall's middle dot bends it instead of moving it.
+  bool _curveWalls = false;
+
+  /// The reshaping hint was closed; it stays closed while the editor is open.
+  bool _shapeHintClosed = false;
 
   bool get _onScope => _layer == PlanLayer.scope;
 
@@ -225,17 +246,18 @@ class _PlanEditorState extends State<PlanEditor> {
     final viewport = _viewport!;
     _startScale = viewport.scale;
     _drag = null;
+    final down = _downAt ?? details.localFocalPoint;
     if (details.pointerCount == 1 && _c.tool is DrawRoomTool) {
-      setState(() => _stroke = [details.localFocalPoint]);
+      setState(() => _stroke = [down, details.localFocalPoint]);
       return;
     }
     final selection = _c.selection;
     if (details.pointerCount != 1 || _c.tool is! SelectTool || selection == null) return;
-    final hit = _hit(viewport, details.localFocalPoint);
-    if (hit.handle != null) {
-      _drag = _Drag(selection, hit.handle);
+    final hit = _hit(viewport, down);
+    if (hit.handle != null || hit.corner != null || hit.wall != null) {
+      _drag = _Drag(selection, handle: hit.handle, corner: hit.corner, wall: hit.wall);
     } else if (hit.selection == selection) {
-      _drag = _Drag(selection, null);
+      _drag = _Drag(selection);
     }
     if (_drag != null) _c.beginGesture();
   }
@@ -266,9 +288,15 @@ class _PlanEditorState extends State<PlanEditor> {
     final delta = details.focalPointDelta / viewport.scale;
     switch (drag.selection.element) {
       case PlanElement.room:
-        drag.corner != null ? _c.resizeRoom(id, drag.corner!, point) : _c.moveRoom(id, delta);
+        if (drag.corner != null) {
+          drag.corner = _c.moveRoomCorner(id, drag.corner!, point);
+        } else if (drag.wall != null) {
+          drag.wall = _curveWalls ? _c.bendRoomWall(id, drag.wall!, point) : _c.moveRoomWall(id, drag.wall!, point);
+        } else {
+          _c.moveRoom(id, delta);
+        }
       case PlanElement.scope:
-        drag.corner != null ? _c.resizeScope(id, drag.corner!, point) : _c.moveScope(id, delta);
+        drag.handle != null ? _c.resizeScope(id, drag.handle!, point) : _c.moveScope(id, delta);
       case PlanElement.opening:
         _c.slideOpening(id, point);
       case PlanElement.fixture:
@@ -295,7 +323,7 @@ class _PlanEditorState extends State<PlanEditor> {
     final drag = _drag;
     if (drag == null) return;
     _drag = null;
-    if (drag.corner == null) {
+    if (!drag.reshaping) {
       if (drag.selection.element == PlanElement.room) _c.settleRoom(drag.selection.id);
       if (drag.selection.element == PlanElement.scope) _c.settleScope(drag.selection.id);
     }
@@ -362,7 +390,20 @@ class _PlanEditorState extends State<PlanEditor> {
   /// Held on the plan: offer the marks, and drop the chosen one right there.
   Future<void> _onHold(Offset screen) async {
     final viewport = _viewport;
-    if (viewport == null || _onScope || _c.tool is! SelectTool || _c.floor.rooms.isEmpty) return;
+    if (viewport == null || _c.tool is! SelectTool) return;
+    // Holding a dot of the selected room adds a corner (on a wall's middle)
+    // or takes one away.
+    final handle = _hit(viewport, screen);
+    final selected = _c.selectedRoom;
+    if (selected != null && handle.corner != null) {
+      if (!_c.removeRoomCorner(selected.id, handle.corner!)) _say(_l.cornerNotRemoved);
+      return;
+    }
+    if (selected != null && handle.wall != null) {
+      _c.addRoomCorner(selected.id, handle.wall!);
+      return;
+    }
+    if (_onScope || _c.floor.rooms.isEmpty) return;
     if (_hit(viewport, screen).selection?.element == PlanElement.mark) return;
     final at = viewport.toPlan(screen);
     final room = PlanGeometry.roomAt(_c.floor, at);
@@ -635,11 +676,7 @@ class _PlanEditorState extends State<PlanEditor> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: Text(_l.cancel)),
-          FilledButton(
-            style: _compactButton,
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(_l.save),
-          ),
+          FilledButton(style: _compactButton, onPressed: () => Navigator.of(context).pop(true), child: Text(_l.save)),
         ],
       ),
     );
@@ -881,6 +918,7 @@ class _PlanEditorState extends State<PlanEditor> {
             itemBuilder: (context) => [
               CheckedPopupMenuItem(value: 'below', checked: _c.showFloorBelow, child: Text(_l.showFloorBelow)),
               CheckedPopupMenuItem(value: 'snap', checked: _c.snapToRooms, child: Text(_l.snapRooms)),
+              CheckedPopupMenuItem(value: 'square', checked: _c.keepSquare, child: Text(_l.keepSquare)),
               const PopupMenuDivider(),
               PopupMenuItem(value: 'fit', child: Text(_l.fitToScreen)),
               PopupMenuItem(value: 'front', child: Text(_l.setFrontDoor)),
@@ -912,6 +950,8 @@ class _PlanEditorState extends State<PlanEditor> {
         _c.showFloorBelow = !_c.showFloorBelow;
       case 'snap':
         _c.snapToRooms = !_c.snapToRooms;
+      case 'square':
+        _c.keepSquare = !_c.keepSquare;
       case 'fit':
         setState(() => _viewport = _fit(_size));
       case 'front':
@@ -958,35 +998,47 @@ class _PlanEditorState extends State<PlanEditor> {
           FrontDoorTool() => _l.tapFrontWall,
           _ => _l.tapToPlace,
         };
+        final shaping = _c.tool is SelectTool && _c.selectedRoom != null;
+        final shapeHint = !shaping
+            ? null
+            : _curveWalls
+            ? _l.curveHint
+            : _shapeHintClosed
+            ? null
+            : _l.shapeHint;
         final toCheckRooms = _c.unconfirmedRooms;
         final toCheckBoxes = _onScope ? _c.suggestedScopes : 0;
         return Stack(
           children: [
             Positioned.fill(
-              child: GestureDetector(
-                key: const ValueKey('plan-canvas'),
-                behavior: HitTestBehavior.opaque,
-                onTapUp: (details) => _onTap(details.localPosition),
-                onLongPressStart: (details) => _onHold(details.localPosition),
-                onScaleStart: _onScaleStart,
-                onScaleUpdate: _onScaleUpdate,
-                onScaleEnd: (_) {
-                  _endDrag();
-                  _endStroke();
-                },
-                child: CustomPaint(
-                  size: size,
-                  painter: PlanPainter(
-                    floor: floor,
-                    document: _c.document,
-                    viewport: viewport,
-                    style: widget.style.copyWith(showMarks: !_onScope, showScopes: _onScope),
-                    catalog: _c.catalog,
-                    selection: _c.selection,
-                    underlay: _c.showFloorBelow ? _c.floorBelow : null,
-                    backdrop: widget.backdrops[floor.backdrop?.reportId],
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (event) => _downAt = event.localPosition,
+                child: GestureDetector(
+                  key: const ValueKey('plan-canvas'),
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) => _onTap(details.localPosition),
+                  onLongPressStart: (details) => _onHold(details.localPosition),
+                  onScaleStart: _onScaleStart,
+                  onScaleUpdate: _onScaleUpdate,
+                  onScaleEnd: (_) {
+                    _endDrag();
+                    _endStroke();
+                  },
+                  child: CustomPaint(
+                    size: size,
+                    painter: PlanPainter(
+                      floor: floor,
+                      document: _c.document,
+                      viewport: viewport,
+                      style: widget.style.copyWith(showMarks: !_onScope, showScopes: _onScope),
+                      catalog: _c.catalog,
+                      selection: _c.selection,
+                      underlay: _c.showFloorBelow ? _c.floorBelow : null,
+                      backdrop: widget.backdrops[floor.backdrop?.reportId],
+                    ),
+                    foregroundPainter: _stroke == null ? null : _StrokePainter(List.of(_stroke!), widget.style.accent),
                   ),
-                  foregroundPainter: _stroke == null ? null : _StrokePainter(List.of(_stroke!), widget.style.accent),
                 ),
               ),
             ),
@@ -1042,6 +1094,30 @@ class _PlanEditorState extends State<PlanEditor> {
                     onDeleted: () => _c.tool = const SelectTool(),
                     backgroundColor: theme.colorScheme.inverseSurface,
                     labelStyle: TextStyle(color: theme.colorScheme.onInverseSurface),
+                    deleteIconColor: theme.colorScheme.onInverseSurface,
+                    side: BorderSide.none,
+                  ),
+                ),
+              ),
+            if (toolHint == null && shapeHint != null)
+              Positioned(
+                top: 8,
+                left: 12,
+                right: _c.document.north != null ? 60 : 12,
+                child: Center(
+                  child: InputChip(
+                    key: const ValueKey('plan-shape-hint'),
+                    label: Text(shapeHint, maxLines: 2, softWrap: true),
+                    deleteButtonTooltipMessage: _l.dismiss,
+                    onDeleted: () => setState(() {
+                      if (_curveWalls) {
+                        _curveWalls = false;
+                      } else {
+                        _shapeHintClosed = true;
+                      }
+                    }),
+                    backgroundColor: theme.colorScheme.inverseSurface,
+                    labelStyle: TextStyle(color: theme.colorScheme.onInverseSurface, fontSize: 12.5),
                     deleteIconColor: theme.colorScheme.onInverseSurface,
                     side: BorderSide.none,
                   ),
@@ -1114,15 +1190,29 @@ class _PlanEditorState extends State<PlanEditor> {
             ),
           )
           ..add(
+            IconButton(
+              key: const ValueKey('plan-curve-walls'),
+              tooltip: _l.curveWalls,
+              icon: const Icon(Icons.looks),
+              isSelected: _curveWalls,
+              color: _curveWalls ? widget.style.accent : null,
+              visualDensity: VisualDensity.compact,
+              onPressed: () => setState(() => _curveWalls = !_curveWalls),
+            ),
+          )
+          ..add(
             verb(Icons.edit_outlined, _l.rename, () async {
               final name = await _askText(_l.rename, room.name);
               if (name != null) _c.renameRoom(id, name);
             }),
           )
           ..add(verb(Icons.straighten, _l.setSize, () => _editRoomSize(room)))
-          ..add(verb(Icons.rotate_90_degrees_cw_outlined, _l.rotate, () => _c.rotateRoom(id)))
-          ..add(verb(Icons.rounded_corner, _l.roundCorners, () => _editCorners(room)))
-          ..add(verb(Icons.copy_outlined, _l.duplicate, () => _c.duplicateRoom(id)));
+          ..add(verb(Icons.rotate_90_degrees_cw_outlined, _l.rotate, () => _c.rotateRoom(id)));
+        if (room.isPolygon && room.bulges.isNotEmpty) {
+          actions.add(verb(Icons.horizontal_rule, _l.straightenWalls, () => _c.straightenWalls(id)));
+        }
+        if (!room.isPolygon) actions.add(verb(Icons.rounded_corner, _l.roundCorners, () => _editCorners(room)));
+        actions.add(verb(Icons.copy_outlined, _l.duplicate, () => _c.duplicateRoom(id)));
       case PlanElement.opening:
         PlanOpening? opening;
         for (final o in floor.openings) {
@@ -1150,8 +1240,7 @@ class _PlanEditorState extends State<PlanEditor> {
           )
           ..add(
             verb(Icons.add, _l.wider, () {
-              final room = floor.room(found.room);
-              final length = room == null ? 40.0 : (found.side.horizontal ? room.w : room.h);
+              final length = PlanGeometry.openingWallLength(found, floor);
               _c.updateOpening(
                 id,
                 (o) => o.copyWith(width: (o.width + 0.5).clamp(1.0, (length - o.offset).clamp(1.0, 400.0))),
@@ -1223,24 +1312,33 @@ class _PlanEditorState extends State<PlanEditor> {
       color: theme.colorScheme.surfaceContainerHigh,
       child: SizedBox(
         height: 52,
-        child: ListView(
+        // Every action is built (not only those on screen), so each is there
+        // to find and scroll to.
+        child: SingleChildScrollView(
           key: const ValueKey('plan-selection-actions'),
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          children: [
-            // A scope's name is already on its type chip.
-            if (selection.element != PlanElement.scope)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 110),
-                    child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+          child: Row(
+            children: [
+              // A scope's name is already on its type chip.
+              if (selection.element != PlanElement.scope)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 110),
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            for (final a in actions) Center(child: a),
-          ],
+              for (final a in actions) Center(child: a),
+            ],
+          ),
         ),
       ),
     );

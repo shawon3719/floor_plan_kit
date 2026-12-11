@@ -20,7 +20,15 @@ PlanDocument _doc() => PlanDocument.fromJson({
         {'id': 'living', 'name': 'Living', 'type': 'living', 'x': 0, 'y': 0, 'w': 16, 'h': 14},
       ],
       'openings': [
-        {'id': 'o1', 'type': 'inaccessible', 'room': 'living', 'side': 'n', 'offset': 2, 'width': 4, 'reason': 'locked'},
+        {
+          'id': 'o1',
+          'type': 'inaccessible',
+          'room': 'living',
+          'side': 'n',
+          'offset': 2,
+          'width': 4,
+          'reason': 'locked',
+        },
       ],
     },
   ],
@@ -32,7 +40,10 @@ Future<PlanController> _pump(WidgetTester tester) async {
   addTearDown(tester.view.reset);
   final controller = PlanController(document: _doc());
   await tester.pumpWidget(
-    MaterialApp(theme: _wideButtons, home: Scaffold(body: PlanEditor(controller: controller))),
+    MaterialApp(
+      theme: _wideButtons,
+      home: Scaffold(body: PlanEditor(controller: controller)),
+    ),
   );
   await tester.pump();
   return controller;

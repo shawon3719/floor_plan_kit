@@ -1,3 +1,14 @@
+## 0.4.0
+
+- Rooms of any shape. A selected room has its handles on its real corners, including the inside corner of an L, and a dot in the middle of each wall. Drag a corner to move it, drag a wall's dot to move the wall, hold a dot to add a corner, hold a corner to take it away.
+- "Keep walls square" (in the menu, `PlanController.keepSquare`): level and upright walls stay so while a corner moves, so a rectangle stays a rectangle and an L stays an L. Off, a corner moves on its own.
+- Curved walls: "Curve walls" on the selection bar, then drag a wall's dot to bow it out or in. "Straighten walls" takes the curves out again. Areas count the curves.
+- The model: `RoomShape.poly` with `PlanRoom.points` (corners relative to the room's box, clockwise) and `PlanRoom.bulges` (per wall, feet the middle stands out). `PlanRoom.polygon(...)` builds one from corners. `PlanOpening.edge` says which wall of such a room a door is on. Rectangles, Ls and rounded rooms read and write exactly as before.
+- `PlanController.moveRoomCorner`, `moveRoomWall`, `bendRoomWall`, `addRoomCorner`, `removeRoomCorner`, `setWallBulge` and `straightenWalls`. Doors and windows stay on their walls as a room changes shape.
+- `outline.dart`: the arithmetic of such outlines (area, arcs, wall lengths), exported.
+- A picture under a floor is drawn with the best filter, so a plan's small print stays readable when zoomed in.
+- New words in `PlanLabels`: `keepSquare`, `curveWalls`, `curveHint`, `shapeHint`, `straightenWalls`, `cornerNotRemoved`.
+
 ## 0.3.2
 
 - The editor's own Save buttons keep a normal size whatever the host app's theme says. An app whose filled buttons fill their width (`minimumSize: Size.fromHeight(...)`) could not lay out the "Not accessible" sheet for a room or a wall, so the reason could not be saved.

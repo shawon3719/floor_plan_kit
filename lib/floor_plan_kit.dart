@@ -9,6 +9,7 @@ export 'src/geometry.dart';
 export 'src/hit_test.dart';
 export 'src/labels.dart';
 export 'src/model.dart';
+export 'src/outline.dart';
 export 'src/painter.dart';
 export 'src/plan_editor.dart';
 export 'src/plan_view.dart';

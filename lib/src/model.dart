@@ -1,6 +1,9 @@
 import 'dart:math' as math;
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
+
+import 'outline.dart';
 
 /// The plan of a building: one or more floors, each a sketch of rooms with
 /// what was drawn or marked on them.
@@ -240,7 +243,9 @@ enum PlanSide {
   bool get horizontal => this == n || this == s;
 }
 
-enum RoomShape { rect, l }
+/// How a room's outline is described: its bounding box ([rect]), the box
+/// with one corner cut out ([l]), or its own corner points ([poly]).
+enum RoomShape { rect, l, poly }
 
 enum NotchCorner { ne, nw, se, sw }
 
@@ -439,6 +444,15 @@ class PlanRoom {
   /// Rounded corners (a curved wall), as a radius in feet per corner.
   final RoomCorners corners;
 
+  /// For [RoomShape.poly]: the corners, in feet from the room's top left
+  /// ([x], [y]), clockwise on the page. Empty for the other shapes.
+  final List<Offset> points;
+
+  /// For [RoomShape.poly]: per wall (wall `i` runs from corner `i` to the
+  /// next), how far in feet its middle bows out of the room. Negative bows
+  /// it in, zero is straight. Empty when every wall is straight.
+  final List<double> bulges;
+
   const PlanRoom({
     required this.id,
     required this.name,
@@ -454,7 +468,73 @@ class PlanRoom {
     this.confirmed = true,
     this.access,
     this.corners = RoomCorners.square,
+    this.points = const [],
+    this.bulges = const [],
   });
+
+  /// A room drawn from its own corners, given in plan feet (not relative to
+  /// the room). The box, [x], [y], [w] and [h], is worked out from them, and
+  /// the corners are put in clockwise order. [bulges] go with the walls as
+  /// listed. Returns null for fewer than three distinct corners.
+  static PlanRoom? polygon({
+    required String id,
+    required String name,
+    required List<Offset> corners,
+    List<double> bulges = const [],
+    String type = 'custom',
+    int? roomId,
+    int? order,
+    bool confirmed = true,
+    RoomAccess? access,
+  }) {
+    final outline = normalizeOutline(corners, bulges);
+    if (outline == null) return null;
+    return PlanRoom(
+      id: id,
+      name: name,
+      type: type,
+      x: outline.origin.dx,
+      y: outline.origin.dy,
+      w: outline.size.dx,
+      h: outline.size.dy,
+      shape: RoomShape.poly,
+      points: outline.points,
+      bulges: outline.bulges,
+      roomId: roomId,
+      order: order,
+      confirmed: confirmed,
+      access: access,
+    );
+  }
+
+  /// This room with a new outline from corners in plan feet; see [polygon].
+  /// The room keeps its name, links and access. Returns itself unchanged when
+  /// the corners do not make a room.
+  PlanRoom withOutline(List<Offset> corners, [List<double> bulges = const []]) {
+    final outline = normalizeOutline(corners, bulges);
+    if (outline == null) return this;
+    return PlanRoom(
+      id: id,
+      name: name,
+      type: type,
+      x: outline.origin.dx,
+      y: outline.origin.dy,
+      w: outline.size.dx,
+      h: outline.size.dy,
+      shape: RoomShape.poly,
+      points: outline.points,
+      bulges: outline.bulges,
+      roomId: roomId,
+      order: order,
+      confirmed: confirmed,
+      access: access,
+    );
+  }
+
+  bool get isPolygon => shape == RoomShape.poly && points.length >= 3;
+
+  /// The bulge of wall [edge], zero when straight.
+  double bulge(int edge) => edge >= 0 && edge < bulges.length ? bulges[edge] : 0;
 
   double get right => x + w;
   double get bottom => y + h;
@@ -463,6 +543,7 @@ class PlanRoom {
 
   /// Approximate floor area in square feet.
   double get area {
+    if (isPolygon) return polygonArea([for (final p in points) p], bulges);
     final cut = shape == RoomShape.l && notch != null ? notch!.w * notch!.h : 0.0;
     // A rounded corner takes (1 - pi/4) r^2 off the square one.
     var rounded = 0.0;
@@ -476,6 +557,7 @@ class PlanRoom {
   /// The radius actually drawn at a corner: never more than half the shorter
   /// side, and none where an L shape has its corner cut out.
   double cornerRadius(NotchCorner corner) {
+    if (shape == RoomShape.poly) return 0;
     if (shape == RoomShape.l && notch?.corner == corner) return 0;
     return math.max(0, math.min(corners.of(corner), math.min(w, h) / 2));
   }
@@ -509,9 +591,34 @@ class PlanRoom {
     confirmed: confirmed ?? this.confirmed,
     access: access != null ? access() : this.access,
     corners: corners ?? this.corners,
+    points: points,
+    bulges: bulges,
   );
 
   factory PlanRoom.fromJson(Map<String, dynamic> json) {
+    if (json['shape'] == 'poly' && json['points'] is List) {
+      final x = _double(json['x']) ?? 0, y = _double(json['y']) ?? 0;
+      final corners = <Offset>[
+        for (final p in json['points'] as List)
+          if (p is List && p.length >= 2 && _double(p[0]) != null && _double(p[1]) != null)
+            Offset(x + _double(p[0])!, y + _double(p[1])!),
+      ];
+      final bulges = json['bulge'] is List
+          ? [for (final b in json['bulge'] as List) _double(b) ?? 0.0]
+          : const <double>[];
+      final room = PlanRoom.polygon(
+        id: _id(json['id'], 'r'),
+        name: '${json['name'] ?? 'Room'}',
+        type: '${json['type'] ?? 'custom'}',
+        corners: corners,
+        bulges: bulges,
+        roomId: _int(json['room_id']),
+        order: _int(json['order']),
+        confirmed: json['confirmed'] != false,
+        access: json['access'] is Map ? RoomAccess.fromJson(Map<String, dynamic>.from(json['access'] as Map)) : null,
+      );
+      if (room != null) return room;
+    }
     final notch = json['notch'] is Map ? RoomNotch.fromJson(Map<String, dynamic>.from(json['notch'] as Map)) : null;
     return PlanRoom(
       id: _id(json['id'], 'r'),
@@ -547,7 +654,13 @@ class PlanRoom {
     'order': order,
     'confirmed': confirmed,
     'access': access?.toJson(),
-    'round': corners.isSquare ? null : corners.toJson(),
+    'round': corners.isSquare || shape == RoomShape.poly ? null : corners.toJson(),
+    if (shape == RoomShape.poly) ...{
+      'points': [
+        for (final p in points) [_round(p.dx), _round(p.dy)],
+      ],
+      'bulge': bulges.any((b) => b != 0) ? [for (final b in bulges) _round(b)] : null,
+    },
   };
 
   @override
@@ -566,10 +679,29 @@ class PlanRoom {
       other.order == order &&
       other.confirmed == confirmed &&
       other.access == access &&
-      other.corners == corners;
+      other.corners == corners &&
+      listEquals(other.points, points) &&
+      listEquals(other.bulges, bulges);
 
   @override
-  int get hashCode => Object.hash(id, name, type, x, y, w, h, shape, notch, roomId, order, confirmed, access, corners);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    type,
+    x,
+    y,
+    w,
+    h,
+    shape,
+    notch,
+    roomId,
+    order,
+    confirmed,
+    access,
+    corners,
+    Object.hashAll(points),
+    Object.hashAll(bulges),
+  );
 }
 
 /// Something in a wall: a door, a window, or a stretch nobody could reach.
@@ -601,8 +733,14 @@ class PlanOpening {
   final PlanSide side;
 
   /// Feet from the start of the side: its left end for n/s, top end for e/w.
+  /// On a wall of a [RoomShape.poly] room ([edge] set): feet along the wall
+  /// from its first corner.
   final double offset;
   final double width;
+
+  /// For a room drawn by its corners: which wall (wall `i` runs from corner
+  /// `i` to the next). Null on a rectangle or an L, which use [side].
+  final int? edge;
 
   /// For [OpeningType.inaccessible]: one of [PlanCatalogKeys.accessReasons].
   final String? reason;
@@ -616,6 +754,7 @@ class PlanOpening {
     required this.side,
     this.offset = 0,
     this.width = 3,
+    this.edge,
     this.reason,
     this.note = '',
     this.photoKey,
@@ -625,6 +764,7 @@ class PlanOpening {
     double? offset,
     double? width,
     PlanSide? side,
+    int? Function()? edge,
     String? room,
     String? Function()? reason,
     String? note,
@@ -636,6 +776,7 @@ class PlanOpening {
     side: side ?? this.side,
     offset: offset ?? this.offset,
     width: width ?? this.width,
+    edge: edge != null ? edge() : this.edge,
     reason: reason != null ? reason() : this.reason,
     note: note ?? this.note,
     photoKey: photoKey != null ? photoKey() : this.photoKey,
@@ -648,6 +789,7 @@ class PlanOpening {
     side: PlanSide.parse(json['side']),
     offset: _double(json['offset']) ?? 0,
     width: _double(json['width']) ?? 3,
+    edge: _int(json['edge']) != null && _int(json['edge'])! >= 0 ? _int(json['edge']) : null,
     reason: json['reason'] as String?,
     note: '${json['note'] ?? ''}',
     photoKey: json['photo_key'] as String?,
@@ -660,6 +802,7 @@ class PlanOpening {
     'side': side.name,
     'offset': _round(offset),
     'width': _round(width),
+    if (edge != null) 'edge': edge,
     'reason': reason,
     'note': note,
     'photo_key': photoKey,
@@ -674,12 +817,13 @@ class PlanOpening {
       other.side == side &&
       other.offset == offset &&
       other.width == width &&
+      other.edge == edge &&
       other.reason == reason &&
       other.note == note &&
       other.photoKey == photoKey;
 
   @override
-  int get hashCode => Object.hash(id, type, room, side, offset, width, reason, note, photoKey);
+  int get hashCode => Object.hash(id, type, room, side, offset, width, edge, reason, note, photoKey);
 }
 
 enum FixtureType {

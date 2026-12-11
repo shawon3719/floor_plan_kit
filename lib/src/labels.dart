@@ -48,6 +48,12 @@ class PlanLabels {
   final String drawTooSmall;
   final String whatRoom;
   final String roundCorners;
+  final String keepSquare;
+  final String curveWalls;
+  final String curveHint;
+  final String shapeHint;
+  final String straightenWalls;
+  final String cornerNotRemoved;
   final String cornerRadius;
   final String topLeft;
   final String topRight;
@@ -137,6 +143,12 @@ class PlanLabels {
     this.drawTooSmall = 'Draw it a little bigger.',
     this.whatRoom = 'What room is this?',
     this.roundCorners = 'Round corners',
+    this.keepSquare = 'Keep walls square',
+    this.curveWalls = 'Curve walls',
+    this.curveHint = "Drag a wall's middle dot to curve it. Drag it back to straighten it.",
+    this.shapeHint = "Drag a corner, or a wall's middle dot, to reshape. Hold a dot to add or remove a corner.",
+    this.straightenWalls = 'Straighten walls',
+    this.cornerNotRemoved = 'A room needs at least three corners.',
     this.cornerRadius = 'How round',
     this.topLeft = 'Top left',
     this.topRight = 'Top right',

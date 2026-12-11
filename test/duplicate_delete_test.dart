@@ -2,8 +2,16 @@ import 'package:floor_plan_kit/floor_plan_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Map<String, dynamic> _room(String id, double x, Map<String, dynamic> extra) =>
-    {'id': id, 'name': id, 'type': 'living', 'x': x, 'y': 0, 'w': 16, 'h': 14, ...extra};
+Map<String, dynamic> _room(String id, double x, Map<String, dynamic> extra) => {
+  'id': id,
+  'name': id,
+  'type': 'living',
+  'x': x,
+  'y': 0,
+  'w': 16,
+  'h': 14,
+  ...extra,
+};
 
 PlanDocument _doc(Map<String, dynamic> extra) => PlanDocument.fromJson({
   'version': 1,
@@ -36,9 +44,16 @@ Future<void> _tap(WidgetTester tester, String tip) async {
 void main() {
   final variants = <String, Map<String, dynamic>>{
     'rect': {},
-    'l': {'shape': 'l', 'notch': {'corner': 'ne', 'w': 5, 'h': 4}},
-    'round': {'round': {'nw': 2, 'ne': 2, 'se': 2, 'sw': 2}},
-    'access': {'access': {'reason': 'locked', 'note': 'x'}},
+    'l': {
+      'shape': 'l',
+      'notch': {'corner': 'ne', 'w': 5, 'h': 4},
+    },
+    'round': {
+      'round': {'nw': 2, 'ne': 2, 'se': 2, 'sw': 2},
+    },
+    'access': {
+      'access': {'reason': 'locked', 'note': 'x'},
+    },
     'unconfirmed': {'confirmed': false},
     'linked': {'room_id': 7, 'order': 1},
   };
@@ -49,7 +64,11 @@ void main() {
         tester.view.physicalSize = const Size(1400, 900);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        await tester.pumpWidget(MaterialApp(home: Scaffold(body: PlanEditor(controller: controller))));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: PlanEditor(controller: controller)),
+          ),
+        );
         await tester.pump();
         controller.select(const PlanSelection(PlanElement.room, 'a'));
         await tester.pumpAndSettle();
@@ -87,7 +106,11 @@ void main() {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PlanEditor(controller: controller))));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlanEditor(controller: controller)),
+      ),
+    );
     await tester.pump();
     final ids = <String>[];
     for (var i = 0; i < 3; i++) {
@@ -118,12 +141,20 @@ void main() {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PlanEditor(controller: controller))));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlanEditor(controller: controller)),
+      ),
+    );
     await tester.pump();
     controller.select(const PlanSelection(PlanElement.mark, 'm1'));
     await tester.pumpAndSettle();
     final canvas = tester.getRect(find.byKey(const ValueKey('plan-canvas')));
-    final viewport = PlanViewport.fit(PlanGeometry.bounds(controller.floor, front: controller.document.front), canvas.size, maxScale: 22);
+    final viewport = PlanViewport.fit(
+      PlanGeometry.bounds(controller.floor, front: controller.document.front),
+      canvas.size,
+      maxScale: 22,
+    );
     await tester.longPressAt(canvas.topLeft + viewport.toScreen(const Offset(25, 8)));
     await tester.pumpAndSettle();
     expect(find.text('Add a mark'), findsOneWidget);
