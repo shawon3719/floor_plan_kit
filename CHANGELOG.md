@@ -1,3 +1,14 @@
+## 0.4.1
+
+- Taps land on what the finger meant. Every reach is measured on screen, about a fingertip (`kPlanTouchRadius`, 24 px) at any zoom, instead of in feet or at a size that shrank or grew with the zoom.
+- The nearest thing wins: two marks side by side, a door near a corner, a room's corner or its wall's middle dot on a short wall.
+- Doors, windows, marks and fixtures come before walls and rooms, so a door is picked even when the tap falls on the wall beside it or just inside the room. A big fixture is picked anywhere on it when zoomed in.
+- A tap just outside a room's wall picks the room; between two rooms, the one whose wall is nearer.
+- Handles of the selected room or removal box still win over everything else, now with the same fingertip reach.
+- A zoomed-in plan keeps its zoom when the selection bar comes or goes, and nothing moves under the finger. It used to jump back to the whole floor on every tap.
+- Landscape: when the editor is wider than tall, the floor tabs, layer switch and palette go down the right-hand side and the plan keeps the whole height. The palette's chips wrap there, so all of them are in sight. Portrait is unchanged.
+- `hitTestPlan` takes a `reach`.
+
 ## 0.4.0
 
 - Rooms of any shape. A selected room has its handles on its real corners, including the inside corner of an L, and a dot in the middle of each wall. Drag a corner to move it, drag a wall's dot to move the wall, hold a dot to add a corner, hold a corner to take it away.

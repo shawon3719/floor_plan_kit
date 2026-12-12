@@ -107,6 +107,9 @@ class _Drag {
 class _PlanEditorState extends State<PlanEditor> {
   PlanViewport? _viewport;
   Size _size = Size.zero;
+
+  /// The plan was panned or zoomed since it was last fitted to the screen.
+  bool _moved = false;
   String? _fittedFloor;
   double _startScale = 1;
   _Drag? _drag;
@@ -146,15 +149,28 @@ class _PlanEditorState extends State<PlanEditor> {
   PlanLabels get _l => widget.labels;
 
   PlanViewport _ensureViewport(Size size) {
-    if (_viewport == null || _fittedFloor != _c.floorId || _size != size) {
+    final viewport = _viewport;
+    if (viewport == null || _fittedFloor != _c.floorId || _size.isEmpty || (_size != size && !_moved)) {
       _viewport = _fit(size);
-      _fittedFloor = _c.floorId;
-      _size = size;
+    } else if (_size != size) {
+      // A zoomed plan keeps its zoom when the canvas changes size. When only
+      // the height changed (the selection bar came or went) nothing moves,
+      // so what was just tapped stays under the finger; when the device
+      // turned, the middle stays in the middle.
+      _viewport = size.width == _size.width
+          ? viewport
+          : PlanViewport(
+              scale: viewport.scale,
+              origin: viewport.origin + Offset(size.width - _size.width, size.height - _size.height) / 2,
+            );
     }
+    _fittedFloor = _c.floorId;
+    _size = size;
     return _viewport!;
   }
 
   PlanViewport _fit(Size size) {
+    _moved = false;
     final below = _c.showFloorBelow ? _c.floorBelow : null;
     final hasRooms = _c.floor.rooms.isNotEmpty;
     if (!hasRooms && (below == null || below.rooms.isEmpty)) {
@@ -269,6 +285,7 @@ class _PlanEditorState extends State<PlanEditor> {
       // A second finger turns a stroke into a zoom: drop what was drawn.
       _stroke = null;
       setState(() {
+        _moved = true;
         final panned = viewport.panned(details.focalPointDelta);
         _viewport = panned.zoomed(_startScale * details.scale / panned.scale, details.localFocalPoint);
       });
@@ -280,7 +297,10 @@ class _PlanEditorState extends State<PlanEditor> {
     }
     final drag = _drag;
     if (drag == null) {
-      setState(() => _viewport = viewport.panned(details.focalPointDelta));
+      setState(() {
+        _moved = true;
+        _viewport = viewport.panned(details.focalPointDelta);
+      });
       return;
     }
     final id = drag.selection.id;
@@ -830,17 +850,68 @@ class _PlanEditorState extends State<PlanEditor> {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: _c,
-      builder: (context, _) => Column(
-        children: [
-          _floorBar(context),
-          _layerBar(context),
-          Expanded(child: _canvas(context)),
-          _selectionBar(context),
-          _paletteBar(context),
-        ],
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, constraints) {
+          if (!_sideways(constraints)) {
+            return Column(
+              children: [
+                _floorBar(context),
+                _layerBar(context),
+                Expanded(child: _canvas(context)),
+                _selectionBar(context),
+                _paletteBar(context),
+              ],
+            );
+          }
+          // Wider than tall: the bars go down the right-hand side, so the
+          // plan keeps the whole height.
+          final theme = Theme.of(context);
+          final inset = MediaQuery.paddingOf(context).right;
+          final width = (constraints.maxWidth * 0.34).clamp(260.0, 380.0) + inset;
+          return Row(
+            children: [
+              Expanded(
+                child: SafeArea(
+                  top: false,
+                  right: false,
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      Expanded(child: _canvas(context)),
+                      // Clear of the home bar when shown; without it the plan runs to the edge.
+                      if (_c.selection != null)
+                        SafeArea(top: false, left: false, right: false, child: _selectionBar(context)),
+                    ],
+                  ),
+                ),
+              ),
+              Material(
+                key: const ValueKey('plan-side-panel'),
+                color: theme.colorScheme.surface,
+                elevation: 6,
+                child: SizedBox(
+                  width: width,
+                  child: SafeArea(
+                    left: false,
+                    child: Column(
+                      children: [
+                        _floorBar(context),
+                        _layerBar(context),
+                        Expanded(child: _paletteBar(context, side: true)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
+
+  /// Landscape, with room for a side panel beside a usable plan.
+  static bool _sideways(BoxConstraints c) => c.maxWidth > c.maxHeight && c.maxWidth >= 560;
 
   Widget _layerBar(BuildContext context) {
     final theme = Theme.of(context);
@@ -1346,7 +1417,7 @@ class _PlanEditorState extends State<PlanEditor> {
 
   // ---- palette --------------------------------------------------------------
 
-  Widget _paletteBar(BuildContext context) {
+  Widget _paletteBar(BuildContext context, {bool side = false}) {
     final theme = Theme.of(context);
     final names = {
       _Palette.rooms: _l.rooms,
@@ -1354,6 +1425,66 @@ class _PlanEditorState extends State<PlanEditor> {
       _Palette.fixtures: _l.fixtures,
       _Palette.marks: _l.marks,
     };
+    final tabs = _onScope
+        ? null
+        : SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                for (final entry in names.entries)
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => setState(() => _palette = entry.key),
+                      child: Container(
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(
+                              width: 2,
+                              color: _palette == entry.key ? theme.colorScheme.primary : Colors.transparent,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          entry.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: _palette == entry.key
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+    if (side) {
+      // Beside the plan the chips wrap down the panel instead of scrolling
+      // sideways, so every one is in sight.
+      return Column(
+        children: [
+          ?tabs,
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 10, 6, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final (index, row) in _paletteRows().indexed)
+                    Padding(
+                      padding: EdgeInsets.only(top: index == 0 ? 0 : 12),
+                      child: Wrap(key: ValueKey('plan-palette-${_palette.name}-$index'), runSpacing: 6, children: row),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Material(
       color: theme.colorScheme.surface,
       elevation: 6,
@@ -1362,41 +1493,7 @@ class _PlanEditorState extends State<PlanEditor> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!_onScope)
-              SizedBox(
-                height: 40,
-                child: Row(
-                  children: [
-                    for (final entry in names.entries)
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => setState(() => _palette = entry.key),
-                          child: Container(
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  width: 2,
-                                  color: _palette == entry.key ? theme.colorScheme.primary : Colors.transparent,
-                                ),
-                              ),
-                            ),
-                            child: Text(
-                              entry.value,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: _palette == entry.key
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+            ?tabs,
             // Marks get a row each for findings and samples, so both kinds
             // are in sight without scrolling past the other.
             for (final (index, row) in _paletteRows().indexed)

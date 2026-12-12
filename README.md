@@ -214,7 +214,10 @@ drawn. Pass your own to any of them.
 
 - Tap a palette item to add it. Rooms land beside the last one; everything
   else waits for a tap on the plan.
-- Tap an element to select it. Drag a selected element to move it.
+- Tap an element to select it. Drag a selected element to move it. A tap
+  reaches about a fingertip (`kPlanTouchRadius`) at any zoom; the nearest
+  thing wins, and doors, windows, marks and fixtures come before walls and
+  rooms. Handles of the selected item come first of all.
 - A selected room has a handle on each of its real corners (also the inside
   corner of an L) and a dot in the middle of each wall. Drag a corner to move
   it; with "Keep walls square" on (the menu), level and upright walls stay so
@@ -230,6 +233,8 @@ drawn. Pass your own to any of them.
 - Hold a finger on the plan to add a mark at that spot.
 - In the menu: set north, change the walk order, or turn the whole plan a
   quarter.
+- Turn the phone on its side and the bars move down the right-hand side, so
+  the plan keeps the whole height.
 
 ## Author
 
